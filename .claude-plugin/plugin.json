@@ -1,0 +1,35 @@
+{
+  "name": "kubernetes-mcp",
+  "version": "0.1.0",
+  "description": "Kubernetes for Claude: diagnose failing workloads, trace traffic, diff environments and make guarded changes, through the kubernetes-mcp server and the kubernetes skill",
+  "author": {
+    "name": "phuquocchamp"
+  },
+  "homepage": "https://github.com/phuquocchamp/kubernetes-mcp",
+  "repository": "https://github.com/phuquocchamp/kubernetes-mcp",
+  "keywords": [
+    "kubernetes",
+    "k8s",
+    "mcp",
+    "kubectl",
+    "devops"
+  ],
+  "mcpServers": {
+    "kubernetes": {
+      "type": "stdio",
+      "command": "${CLAUDE_PLUGIN_ROOT}/launcher/kubernetes-mcp-launch",
+      "args": [],
+      "timeout": 3600000,
+      "env": {
+        "KUBECONFIG": "${KUBECONFIG:-}",
+        "KUBERNETES_CONTEXT": "${KUBERNETES_CONTEXT:-}",
+        "KUBERNETES_ALLOWED_CONTEXTS": "${KUBERNETES_ALLOWED_CONTEXTS:-}",
+        "KUBERNETES_PROD_CONTEXTS": "${KUBERNETES_PROD_CONTEXTS:-}",
+        "KUBERNETES_TIER": "${KUBERNETES_TIER:-read}",
+        "KUBERNETES_SENSITIVE": "${KUBERNETES_SENSITIVE:-logs}",
+        "KUBERNETES_ALLOWED": "${KUBERNETES_ALLOWED:-}",
+        "KUBERNETES_AUDIT_FILE": "${KUBERNETES_AUDIT_FILE:-}"
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "kubernetes-mcp"
+description = "MCP server (stdio) for Kubernetes: diagnose workloads, read logs, watch rollouts, guarded writes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "kubernetes-mcp"
+path = "src/main.rs"
+
+[dependencies]
+kubernetes-core = { workspace = true, features = ["schema"] }
+rmcp.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints.clippy]
+print_stdout = "deny"

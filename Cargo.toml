@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/kubernetes-core", "crates/kubernetes-mcp", "crates/kubernetes-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+
+[workspace.dependencies]
+kubernetes-core = { path = "crates/kubernetes-core" }
+# ~5.0: 5.1+ needs rustc 1.95; 5.0.x has MSRV 1.89.
+kube = { version = "~5.0", default-features = false, features = ["client", "config", "rustls-tls", "ring", "runtime", "ws", "gzip", "oidc"] }
+http = "1"
+k8s-openapi = { version = "0.29", features = ["latest"] }
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "transport-io", "elicitation", "schemars"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "time", "sync"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+regex = "1"
+serde-saphyr = "2.2"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+wiremock = "0.6"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

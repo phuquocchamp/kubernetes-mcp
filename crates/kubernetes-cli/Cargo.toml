@@ -1,0 +1,18 @@
+[package]
+name = "kubernetes-cli"
+description = "kx: agent-first CLI over kubernetes-core (JSON on stdout, error envelope and stable exit codes)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "kx"
+path = "src/main.rs"
+
+[dependencies]
+kubernetes-core.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true

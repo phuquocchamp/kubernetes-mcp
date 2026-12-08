@@ -1,0 +1,12 @@
+{
+  "name": "kubernetes-mcp",
+  "description": "Marketplace for the kubernetes-mcp plugin",
+  "owner": { "name": "phuquocchamp" },
+  "plugins": [
+    {
+      "name": "kubernetes-mcp",
+      "source": "./",
+      "description": "Kubernetes MCP server and skill: diagnose workloads, trace traffic, diff environments, guarded writes"
+    }
+  ]
+}

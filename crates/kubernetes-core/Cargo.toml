@@ -1,0 +1,28 @@
+[package]
+name = "kubernetes-core"
+description = "Kubernetes client and services: config, guard, redactor, plan, audit, diagnose. No MCP or CLI types."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Derive schemars::JsonSchema on inputs and outputs so adapters can publish schemas.
+schema = ["dep:schemars"]
+
+[dependencies]
+kube.workspace = true
+# The version feature is enabled here too so `cargo test -p kubernetes-core` builds alone.
+k8s-openapi.workspace = true
+http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars = { workspace = true, optional = true }
+regex.workspace = true
+serde-saphyr.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true

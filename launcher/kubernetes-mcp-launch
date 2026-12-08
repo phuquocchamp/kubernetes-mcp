@@ -1,0 +1,104 @@
+#!/bin/sh
+# Start the kubernetes-mcp server for the Claude Code plugin.
+# stdout carries JSON-RPC: every message here goes to stderr.
+# The environment is passed on untouched (PATH and HOME included): exec
+# credential plugins such as aws, gke-gcloud-auth-plugin and kubelogin need them.
+#
+# Order: $KUBERNETES_MCP_BIN, then the cached release binary for this plugin
+# version, else download it from the GitHub release (curl, or `gh` when the
+# repository is private), verify its sha256, and cache it. A kubernetes-mcp on
+# PATH is used only if the download fails.
+set -eu
+
+REPO="phuquocchamp/kubernetes-mcp"
+log() { echo "kubernetes-mcp-launch: $*" >&2; }
+
+# plugin.json passes unset variables as empty strings: treat them as unset.
+for v in KUBECONFIG KUBERNETES_CONTEXT KUBERNETES_ALLOWED_CONTEXTS KUBERNETES_PROD_CONTEXTS \
+  KUBERNETES_ALLOWED KUBERNETES_AUDIT_FILE; do
+  eval "[ -n \"\${$v:-}\" ] || unset $v"
+done
+
+if [ -n "${KUBERNETES_MCP_BIN:-}" ]; then
+  exec "$KUBERNETES_MCP_BIN" "$@"
+fi
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
+[ -n "$version" ] || { log "no version in $root/.claude-plugin/plugin.json"; exit 1; }
+
+os=$(uname -s); arch=$(uname -m); ext=""
+case "$arch" in
+  arm64|aarch64) arch=aarch64 ;;
+  x86_64|amd64) arch=x86_64 ;;
+  *) arch="" ;;
+esac
+case "$os" in
+  Darwin) target="$arch-apple-darwin" ;;
+  Linux) target="$arch-unknown-linux-musl" ;;
+  MINGW*|MSYS*|CYGWIN*) target="$arch-pc-windows-msvc"; ext=".exe" ;;
+  *) target="" ;;
+esac
+
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/kubernetes-mcp/$version"
+bin="$cache/kubernetes-mcp$ext"
+
+# Called on a failed download: use kubernetes-mcp from PATH, else give up.
+fallback() {
+  log "$1"
+  command -v kubernetes-mcp >/dev/null 2>&1 && { log "using kubernetes-mcp from PATH instead"; bin=kubernetes-mcp; return 0; }
+  log "install it: cargo install --git https://github.com/$REPO kubernetes-mcp"
+  exit 1
+}
+
+# Fetch the asset and its .sha256 into $tmp and $tmp.sha256.
+fetch() {
+  url="https://github.com/$REPO/releases/download/v$version/$asset"
+  if curl -fsSL "$url" -o "$tmp" 2>/dev/null && curl -fsSL "$url.sha256" -o "$tmp.sha256" 2>/dev/null; then
+    return 0
+  fi
+  # A private repository needs auth: use the GitHub CLI login if there is one.
+  if command -v gh >/dev/null 2>&1; then
+    log "anonymous download failed, trying gh"
+    dir=$(dirname -- "$tmp")
+    rm -f "$dir/$asset" "$dir/$asset.sha256"
+    if gh release download "v$version" --repo "$REPO" --dir "$dir" \
+        --pattern "$asset" --pattern "$asset.sha256" --clobber >/dev/null 2>&1; then
+      mv -f "$dir/$asset" "$tmp" && mv -f "$dir/$asset.sha256" "$tmp.sha256" && return 0
+    fi
+  fi
+  log "download failed: $url"
+  return 1
+}
+
+download() {
+  asset="kubernetes-mcp-$target$ext"
+  mkdir -p "$cache"
+  tmp=$(mktemp "$cache/.download.XXXXXX")
+  trap 'rm -f "$tmp" "$tmp.sha256"' EXIT
+  log "downloading $asset v$version"
+  if ! fetch; then
+    rm -f "$tmp" "$tmp.sha256"; return 1
+  fi
+  want=$(cut -d ' ' -f 1 < "$tmp.sha256")
+  if command -v sha256sum >/dev/null 2>&1; then
+    got=$(sha256sum "$tmp" | cut -d ' ' -f 1)
+  else
+    got=$(shasum -a 256 "$tmp" | cut -d ' ' -f 1)
+  fi
+  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    log "sha256 mismatch for $asset"; rm -f "$tmp" "$tmp.sha256"; return 1
+  fi
+  chmod +x "$tmp"
+  mv -f "$tmp" "$bin"
+  rm -f "$tmp.sha256"
+  trap - EXIT
+}
+
+if [ ! -x "$bin" ]; then
+  case "$target" in -*|*-|"") fallback "no prebuilt binary for $os/$(uname -m)" ;;
+    *) download || fallback "could not install the release binary" ;;
+  esac
+fi
+
+exec "$bin" "$@"
