@@ -15,6 +15,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `node_drain` reads all pods of the node and reports a PodDisruptionBudget list failure in the plan.
 - `verify_server` re-reads the kubeconfig; an unexpanded `${...}` in a safety setting is a CONFIG error; danger actions are audited as `started` before they run.
 - API discovery uses the aggregated form (2 requests instead of one per API group and version), so the first call on a cluster with many API groups is much faster; older API servers fall back to the previous form.
+- The hint of a tier denial keeps the `prod` flag in the entry it suggests.
 - Documented: the write tier can run code (apply or patch of workloads), see the README safety section.
 
 ### Added

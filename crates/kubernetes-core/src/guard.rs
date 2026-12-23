@@ -147,8 +147,11 @@ impl Guard {
         let env = crate::config::ENV_CONTEXTS;
         let hint = match self.rule_for(ctx) {
             Some(r) => format!(
-                "a human must raise it in the {env} entry '{r}', for example '{}:{need}'",
-                r.pattern
+                "a human must raise it in the {env} entry '{r}', for example '{}'",
+                ContextRule {
+                    tier: need,
+                    ..r.clone()
+                }
             ),
             None => format!("a human must set {env}={ctx}:{need} in the MCP server config"),
         };
@@ -450,6 +453,10 @@ mod tests {
         assert!(
             hint.contains("KUBERNETES_CONTEXTS") && hint.contains("'tpi*:read:prod'"),
             "{hint}"
+        );
+        assert!(
+            hint.contains("'tpi*:write:prod'"),
+            "the example keeps the prod flag: {hint}"
         );
         assert!(g.check_tier("local", Tier::Danger).is_err());
         assert!(g.check_any_tier(Tier::Write).is_ok());
