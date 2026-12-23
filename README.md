@@ -55,15 +55,15 @@ Finding out why a workload fails means `kubectl get`, `describe`, `logs`, `get e
 
 ### Architecture
 
-```mermaid
-flowchart LR
-    U([You]) -->|question| C[Claude Code]
-    S["skill: kubernetes<br/>which tool, in which order,<br/>confirmation rules"] -.->|guides| C
-    C <-->|"JSON-RPC over stdio<br/>progress, elicitation"| M["kubernetes-mcp<br/>rmcp 3.x, 24 tools"]
-    M -->|calls| K["kubernetes-core<br/>config, tier + target guard,<br/>discovery, redaction, plans, audit"]
-    K -->|"HTTPS, kubeconfig auth"| A[(Kubernetes API server)]
-    X["kx CLI (later)"] -.->|same core| K
-```
+**Containers** (C4 level 2)
+
+![C4 container diagram: the MCP server, the kx CLI and the kubernetes skill inside kubernetes-mcp, with their callers and dependencies](docs/c4-container.svg)
+
+**Path of a danger tool call**
+
+![Architecture diagram: a danger tool call goes through the tool routers, guard, plan, confirmation dialog and client pool to the API server](docs/architecture.svg)
+
+The diagrams are pages of [`docs/architecture.drawio`](docs/architecture.drawio).
 
 A `resource_apply` followed by `rollout_guard` runs through these steps:
 
@@ -103,7 +103,7 @@ kubernetes-mcp/
 ├── scripts/
 │   ├── mcp_smoke.py           # Handshake and tool list per KUBERNETES_CONTEXTS value over stdio
 │   └── elicit_test.py         # resource_delete confirmation round trip against a stub API server
-├── docs/                      # CONTRACT.md and the design proposal
+├── docs/                      # CONTRACT.md, the design proposal and the diagrams (architecture.drawio)
 ├── .github/workflows/         # ci.yml (fmt, clippy, tests, scripts, shellcheck), release.yml (tag, binaries)
 └── CHANGELOG.md
 ```
