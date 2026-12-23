@@ -86,9 +86,7 @@ def write_kubeconfig(path, port, context):
 def delete_pod(kubeconfig, context, capabilities, answer=None, confirm=False, prod=False, plan_hash=None):
     """Calls resource_delete; `answer` is the client's reply to elicitation/create."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("KUBERNETES_")}
-    env.update(KUBECONFIG=kubeconfig, KUBERNETES_TIER="danger", KUBERNETES_CONTEXT=context)
-    if prod:
-        env["KUBERNETES_PROD_CONTEXTS"] = "prod*"
+    env.update(KUBECONFIG=kubeconfig, KUBERNETES_CONTEXTS=f"{context}:danger" + (":prod" if prod else ""))
     p = subprocess.Popen([BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          env=env, text=True)
     asked = []

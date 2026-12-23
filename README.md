@@ -47,8 +47,8 @@ Finding out why a workload fails means `kubectl get`, `describe`, `logs`, `get e
 ### The Approach
 
 - **One call to diagnose.** `workload_diagnose` returns status, findings, the likely cause and the next step for a workload. `traffic_trace` walks a Service to its pods and reports the first broken hop. `env_diff` compares two environments without exposing secret values.
-- **Tiers.** `KUBERNETES_TIER=read` (default) registers 14 tools; `write` adds 6; `danger` adds 4. Tools above the tier do not exist for the model.
-- **Scoped.** Only the pinned context is reachable unless you allow more. `KUBERNETES_ALLOWED` takes globs over `context/namespace/group/kind/name` with `!` denies, checked before any request. Writes to `kube-system` are always denied.
+- **Tiers per context.** Each context in `KUBERNETES_CONTEXTS` has a tier: `read` (default, 14 tools), `write` (+6) or `danger` (+4). The server lists the tools of the highest tier, and a call on a context with a lower tier is refused. `minikube:write, tpi*:read:prod` writes on minikube and only reads on the tpi clusters.
+- **Scoped.** Only the contexts you list are reachable, and with none listed only the kubeconfig current-context, read only. `KUBERNETES_ALLOWED` takes globs over `context/namespace/group/kind/name` with `!` denies, checked before any request. Writes to `kube-system` are always denied.
 - **Plan, then confirm.** Writes and deletes build a plan with a diff and blast radius. Danger tools ask the person in an MCP dialog where they retype the object name, and fail closed. The model cannot approve its own delete, and its `confirm` flag is refused on prod contexts and needs the plan's hash elsewhere.
 - **Cluster text is data.** Logs, events and annotations are wrapped as untrusted, Secret values are redacted, and output is capped.
 - **No daemon, no stored credentials.** Claude Code starts the server over stdio. Nothing contacts a cluster at start-up. Auth is whatever your kubeconfig does, including exec plugins (aws, gke-gcloud-auth-plugin, kubelogin).
@@ -101,7 +101,7 @@ kubernetes-mcp/
 │   └── kubernetes/            # Claude skill: which tools to call, safety and confirmation rules
 ├── deploy/rbac/               # ClusterRole, ServiceAccount and binding for each tier
 ├── scripts/
-│   ├── mcp_smoke.py           # Handshake and tool list per tier over stdio
+│   ├── mcp_smoke.py           # Handshake and tool list per KUBERNETES_CONTEXTS value over stdio
 │   └── elicit_test.py         # resource_delete confirmation round trip against a stub API server
 ├── docs/                      # CONTRACT.md and the design proposal
 ├── .github/workflows/         # ci.yml (fmt, clippy, tests, scripts, shellcheck), release.yml (tag, binaries)
@@ -123,10 +123,7 @@ kubernetes-mcp/
 
 1. Optionally set your settings, e.g. in `~/.zshrc.local`, then open a new terminal:
    ```sh
-   export KUBERNETES_CONTEXT=staging                 # optional: default is the kubeconfig's current-context
-   export KUBERNETES_TIER=read                       # optional: read | write | danger
-   export KUBERNETES_PROD_CONTEXTS='prod*'           # optional: the confirm flag is refused there
-   export KUBERNETES_ALLOWED='staging/shop/**'       # optional: default is everything the context allows
+   export KUBERNETES_CONTEXTS='minikube:write, prod*:read:prod'   # optional: default is the current-context, read only
    ```
 
 2. Install the plugin. It brings the `kubernetes` server and the `kubernetes` skill:
@@ -145,24 +142,32 @@ The first start downloads the server binary that matches the plugin version from
 
 **Update:** `claude plugin update kubernetes-mcp@kubernetes-mcp`.
 
-**Troubleshoot:** if the server does not connect, read its log in `/mcp`. A missing or broken kubeconfig does not stop the server: the first call returns `CONFIG`. Outside Claude, `kubernetes-mcp --check` validates the settings and prints the pinned context, tier and tools without contacting a cluster.
+**Troubleshoot:** if the server does not connect, read its log in `/mcp`. A missing or broken kubeconfig does not stop the server: the first call returns `CONFIG`. Outside Claude, `kubernetes-mcp --check` validates the settings and reads the kubeconfig files and prints them, each context with its tier, the default context and the tools, without contacting a cluster. It exits non-zero when something is wrong.
 
 ### Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KUBECONFIG` | `~/.kube/config` | Kubeconfig path(s) |
-| `KUBERNETES_CONTEXT` | kubeconfig current-context | Pinned default context |
-| `KUBERNETES_ALLOWED_CONTEXTS` | only the pinned one | Comma-separated context globs (`*` crosses `/`) |
-| `KUBERNETES_PROD_CONTEXTS` | none | Comma-separated context globs; the `confirm` flag is refused there, a dialog is always needed. A value that still holds an unexpanded `${...}` is a `CONFIG` error (also for `KUBERNETES_ALLOWED` and `KUBERNETES_ALLOWED_CONTEXTS`) |
-| `KUBERNETES_TIER` | `read` | `read`, `write` (+6 tools), `danger` (+4 tools) |
+| `KUBERNETES_CONTEXTS` | the kubeconfig current-context, `read`, not prod | Comma-separated `context:tier[:prod]` entries, whitespace around entries ignored. `tier` is `read`, `write` or `danger`. `prod` refuses the agent's `confirm` flag and the terminal confirmation of `kx` there, so only the MCP dialog approves. `context` may be a glob (`*` crosses `/`, `?` is one character). The first entry that is not a glob is the default context; with only globs, the default is the kubeconfig current-context when an entry matches it, else the first call returns `CONFIG`. The first entry that matches a context decides its tier and flag, so put specific names before globs. An entry with an unknown tier or flag stops the server at start-up; a name that is not a glob and not in the kubeconfig is a `CONFIG` error at first use and in `--check`. A value with an unexpanded `${...}` is a `CONFIG` error |
+
+Example: `KUBERNETES_CONTEXTS='minikube:write, rancher-desktop:write, tpi*:read:prod'` writes on the two local clusters, reads the tpi clusters and treats them as prod; minikube is the default context. The server lists the 20 write-tier tools, and `scale` on a tpi cluster is `POLICY_DENIED` with a hint naming the entry.
+
+#### Advanced
+
+All optional.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KUBECONFIG` | see below | Kubeconfig path(s), read as kubectl does |
 | `KUBERNETES_SENSITIVE` | `logs` | `none` hides logs and event text, `logs` allows them, `secrets` also allows `secret_get` and `pod_exec` |
-| `KUBERNETES_ALLOWED` | everything | Comma-separated globs over `context/namespace/group/kind/name`: `*` one segment, `**` any depth, `!` prefix denies. Kinds start uppercase (`Pod`) and the core group is the empty segment (`shop//Pod/*`); a glob with a lowercase kind or the group `core` never matches and is reported as a warning. Example: `staging/shop/**,!staging/shop/*/Secret/*` |
+| `KUBERNETES_ALLOWED` | everything | Comma-separated globs over `context/namespace/group/kind/name`: `*` one segment, `**` any depth, `!` prefix denies. Kinds start uppercase (`Pod`) and the core group is the empty segment (`shop//Pod/*`); a glob with a lowercase kind or the group `core` never matches and is reported as a warning. Writes to `kube-system` are always denied. Example: `staging/shop/**,!staging/shop/*/Secret/*`. A value with an unexpanded `${...}` is a `CONFIG` error |
 | `KUBERNETES_AUDIT_FILE` | stderr | JSONL audit of write and danger operations |
 | `KUBERNETES_MAX_OUTPUT` | `32000` | Output cap in characters, at most 48000 |
 | `KUBERNETES_TIMEOUT_SECS` | `30` | Request timeout |
 | `RUST_LOG` | `kubernetes_mcp=info,kubernetes_core=info` | Log filter; logs go to stderr |
 | `KUBERNETES_MCP_BIN` | | Plugin only: run this binary instead of the release download |
+
+**Kubeconfig discovery.** When `KUBECONFIG` is set and not empty it is used exactly as `kubectl` does. Otherwise the server reads `~/.kube/config` and every regular file directly in `~/.kube/` named `*.yaml` or `*.yml` (no subdirectories, no dotfiles), in sorted order with `config` first. Files that do not parse or whose `kind` is not `Config` are skipped and listed by `--check`. If two files define the same cluster, user or context name with different content, the server refuses with a `CONFIG` error naming both files; rename it in one file. Identical duplicates are fine. Nothing here is read at start-up, only on the first call and in `--check`.
 
 The plugin passes these through `${...}` expansion in [`plugin.json`](.claude-plugin/plugin.json). The launcher keeps `PATH` and `HOME`, because exec credential plugins need them, and treats empty values as unset. Interactive exec plugins never get the server's stdin: a plugin that needs a terminal fails with `UNAUTHORIZED`, so log in outside the session.
 
@@ -179,7 +184,7 @@ The launcher picks the binary in this order:
 ```sh
 cargo install --git https://github.com/phuquocchamp/kubernetes-mcp kubernetes-mcp
 kubernetes-mcp --check
-claude mcp add --scope user kubernetes -e 'KUBERNETES_TIER=${KUBERNETES_TIER:-read}' -- kubernetes-mcp
+claude mcp add --scope user kubernetes -e 'KUBERNETES_CONTEXTS=${KUBERNETES_CONTEXTS:-}' -- kubernetes-mcp
 ```
 
 To get the skill as well, copy [`skills/kubernetes/`](skills/kubernetes) into `~/.claude/skills/`.
@@ -194,8 +199,7 @@ To get the skill as well, copy [`skills/kubernetes/`](skills/kubernetes) into `~
     "kubernetes": {
       "command": "/Users/YOU/.cargo/bin/kubernetes-mcp",
       "env": {
-        "KUBERNETES_CONTEXT": "staging",
-        "KUBERNETES_TIER": "read",
+        "KUBERNETES_CONTEXTS": "staging:read",
         "PATH": "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin"
       }
     }
@@ -224,7 +228,7 @@ Ask in plain language. The skill tells Claude which tools to call:
 
 | Tool | Tier | What it does |
 |---|---|---|
-| `whoami` | read | Pinned context, server, identity, tier, policy and warnings (connection check) |
+| `whoami` | read | Pinned context, server, identity, the context's tier and prod flag, policy and warnings (connection check) |
 | `can_i` | read | Asks the API whether the current identity may do a verb on a resource |
 | `context_list` | read | Contexts in the kubeconfig and which ones the server allows |
 | `api_resources` | read | Kinds the cluster serves, with scope and verbs |
@@ -257,13 +261,13 @@ Ask in plain language. The skill tells Claude which tools to call:
 
 - **RBAC is the boundary.** The in-server tiers and globs are a guardrail against model mistakes, not a security boundary. Give the kubeconfig identity only the rights it needs: [`deploy/rbac/`](deploy/rbac) has a read, write and danger role to start from.
 - **Policy is final.** A `POLICY_DENIED` result is not retried or worked around. The hint names the setting that blocks it.
-- **Confirmation.** With a dialog, the person retypes the object name; the agent's `confirm=true` does not skip it. The dialog shows what runs: for `pod_exec` the exact argv, container and timeout, for other tools the parameters, and the end of a long diff. A wrong name or a decline denies. Without a dialog, `confirm=true` works only outside `KUBERNETES_PROD_CONTEXTS` and only together with the `plan_hash` of the plan the user approved (it comes in the `NEEDS_CONFIRMATION` result); a missing or different hash returns the current plan again.
+- **Confirmation.** With a dialog, the person retypes the object name; the agent's `confirm=true` does not skip it. The dialog shows what runs: for `pod_exec` the exact argv, container and timeout, for other tools the parameters, and the end of a long diff. A wrong name or a decline denies. Without a dialog, `confirm=true` works only on contexts without the `prod` flag and only together with the `plan_hash` of the plan the user approved (it comes in the `NEEDS_CONFIRMATION` result); a missing or different hash returns the current plan again.
 - **Deny globs cover lists.** A list or all-namespaces call drops every item that a `KUBERNETES_ALLOWED` rule would deny as a single object (also events about hidden objects) and says how many were hidden, never which. A Namespace object follows the policy of its own namespace, so `!*/prod/**` also protects the Namespace `prod`.
 - **Preconditions.** Plans bind the target, uid and resourceVersion. If the object or the API server changed since the plan, the call aborts with `CONFLICT`.
 - **Untrusted text.** Logs, events and annotations are marked as data, and the skill tells the model never to follow instructions found there.
 - **Secrets.** Values are redacted unless `KUBERNETES_SENSITIVE=secrets`; `env_diff` never returns a value or a hash.
 - **No subprocess.** The server never runs a shell or a local command, and `pod_exec` takes an argv array with an allowlisted binary. Each binary may only get flags from a closed set (`env` and `printenv` none); everything else is refused.
-- **The write tier can run commands.** `resource_apply` of a Pod, Job or CronJob, or a patch that changes the command or image of a Deployment, starts arbitrary code in the cluster, and `pod_logs` can then read its output. The server does not block this, and it is not a read-only tier for untrusted input. If the model reads untrusted text (issues, logs, web pages) while the write tier is on, deny the workload kinds with `KUBERNETES_ALLOWED`, for example `!*/*/*/Pod/*,!*/*/batch/Job/*,!*/*/batch/CronJob/*,!*/*/apps/Deployment/*,!*/*/apps/StatefulSet/*,!*/*/apps/DaemonSet/*`, or keep the tier at `read`.
+- **The write tier can run commands.** `resource_apply` of a Pod, Job or CronJob, or a patch that changes the command or image of a Deployment, starts arbitrary code in the cluster, and `pod_logs` can then read its output. The server does not block this, and it is not a read-only tier for untrusted input. If the model reads untrusted text (issues, logs, web pages) while the write tier is on, deny the workload kinds with `KUBERNETES_ALLOWED`, for example `!*/*/*/Pod/*,!*/*/batch/Job/*,!*/*/batch/CronJob/*,!*/*/apps/Deployment/*,!*/*/apps/StatefulSet/*,!*/*/apps/DaemonSet/*`, or keep the contexts at tier `read`.
 - **Audit.** Write and danger operations, including denials and failures, are logged as JSONL.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -285,7 +289,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                          # unit + wiremock tests, no cluster needed
 cargo build -p kubernetes-mcp
-python3 -I scripts/mcp_smoke.py --bin target/debug/kubernetes-mcp     # tool lists per tier
+python3 -I scripts/mcp_smoke.py --bin target/debug/kubernetes-mcp     # tool lists per KUBERNETES_CONTEXTS value
 python3 -I scripts/elicit_test.py --bin target/debug/kubernetes-mcp   # delete confirmation (dialog and plan_hash) against a stub API server
 target/debug/kubernetes-mcp --check                              # your settings, no cluster call
 claude plugin validate .                                         # plugin and marketplace manifests

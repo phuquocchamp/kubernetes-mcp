@@ -557,7 +557,7 @@ async fn trace_walks_ingress_to_policy_and_all_hops_are_ok() {
         vec![slice(true)],
     )
     .await;
-    let t = core(&s, &[("KUBERNETES_TIER", "read")])
+    let t = core(&s, &[("KUBERNETES_CONTEXTS", "test:read")])
         .traffic_trace(&input(json!({"namespace": "shop", "ingress": "web", "host": "shop.example.com", "path": "/x", "from_pod": "web-1"})))
         .await
         .unwrap();

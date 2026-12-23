@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use kubernetes_core::{Code, TargetReq, Tier, service::whoami::WhoamiIn};
+use kubernetes_core::{Code, Core, TargetReq, Tier, service::whoami::WhoamiIn};
 use serde_json::json;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -51,7 +51,7 @@ async fn whoami_reports_identity_policy_and_warnings() {
     let core = core(
         &s,
         &[
-            ("KUBERNETES_PROD_CONTEXTS", "test"),
+            ("KUBERNETES_CONTEXTS", "test:danger:prod"),
             ("KUBERNETES_SENSITIVE", "none"),
         ],
     );
@@ -68,7 +68,7 @@ async fn whoami_reports_identity_policy_and_warnings() {
     assert_eq!(w.server, s.uri());
     assert_eq!((w.tier.as_str(), w.sensitive.as_str()), ("danger", "none"));
     assert!(w.prod);
-    assert_eq!(w.allowed_contexts, ["test"]);
+    assert_eq!(w.allowed_contexts, ["test:danger:prod"]);
     assert_eq!(w.rules_namespace, "shop");
     let all = w.warnings.join("|");
     assert!(
@@ -223,7 +223,7 @@ async fn target_runs_the_guard_chain() {
         .unwrap_err();
     assert!(e.is(Code::PolicyDenied), "{e}");
     // tier above the configured one
-    let read_only = common::core(&s, &[("KUBERNETES_TIER", "read")]);
+    let read_only = common::core(&s, &[("KUBERNETES_CONTEXTS", "test:read")]);
     let e = read_only
         .target(Tier::Write, &req("shop", "Pod", "p"))
         .await
@@ -266,4 +266,75 @@ async fn target_api_scopes_follow_the_kind() {
             .namespace_str(),
         Some("default")
     );
+}
+
+#[tokio::test]
+async fn tier_is_enforced_per_context_before_any_request() {
+    let (write, read) = (MockServer::start().await, MockServer::start().await);
+    mount_discovery(&write).await;
+    let cfg = config(&[("KUBERNETES_CONTEXTS", "local:write, tpi*:read:prod")]);
+    let core = Core::for_test_contexts(cfg, &[("local", &write.uri()), ("tpi-east", &read.uri())])
+        .unwrap();
+    let pod = |context| TargetReq {
+        context,
+        namespace: Some("shop"),
+        kind: "Pod",
+        name: Some("p"),
+        ..Default::default()
+    };
+    // the same server, two contexts: write passes on one and is denied on the other
+    assert!(core.target(Tier::Write, &pod(None)).await.is_ok());
+    let e = core
+        .target(Tier::Write, &pod(Some("tpi-east")))
+        .await
+        .unwrap_err();
+    assert!(e.is(Code::PolicyDenied), "{e}");
+    let hint = e.hint.unwrap();
+    assert!(
+        hint.contains("KUBERNETES_CONTEXTS") && hint.contains("tpi*:read:prod"),
+        "{hint}"
+    );
+    assert!(
+        read.received_requests().await.unwrap().is_empty(),
+        "the denial happens before discovery"
+    );
+    // a whole write tool on the read context: denied, nothing sent
+    let e = core
+        .scale(&input(
+            json!({"context": "tpi-east", "kind": "Deployment", "name": "api", "replicas": 1}),
+        ))
+        .await
+        .unwrap_err();
+    assert!(e.is(Code::PolicyDenied), "{e}");
+    assert!(read.received_requests().await.unwrap().is_empty());
+    // danger is above both
+    assert!(core.target(Tier::Danger, &pod(None)).await.is_err());
+    // reading on the read context works
+    mount_discovery(&read).await;
+    assert!(
+        core.target(Tier::Read, &pod(Some("tpi-east")))
+            .await
+            .is_ok()
+    );
+    assert_eq!(core.max_tier(), Tier::Write);
+}
+
+#[tokio::test]
+async fn whoami_reports_the_tier_and_prod_flag_of_the_context_used() {
+    let (a, b) = (MockServer::start().await, MockServer::start().await);
+    for s in [&a, &b] {
+        mount_whoami(s, json!([])).await;
+    }
+    let cfg = config(&[("KUBERNETES_CONTEXTS", "a:write, b:read:prod")]);
+    let core = Core::for_test_contexts(cfg, &[("a", &a.uri()), ("b", &b.uri())]).unwrap();
+    let wa = core
+        .whoami(&input(json!({"namespace": "shop"})))
+        .await
+        .unwrap();
+    assert_eq!((wa.tier.as_str(), wa.prod), ("write", false));
+    let wb = core
+        .whoami(&input(json!({"context": "b", "namespace": "shop"})))
+        .await
+        .unwrap();
+    assert_eq!((wb.tier.as_str(), wb.prod), ("read", true));
 }

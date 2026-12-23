@@ -199,7 +199,6 @@ fn rule_line(r: &ResourceRule) -> String {
 
 impl Core {
     pub async fn can_i(&self, input: &CanIIn) -> Result<CanIOut, CoreError> {
-        self.guard.check_tier(Tier::Read)?;
         let verb = token("verb", &input.verb)?;
         let subresource = input
             .subresource
@@ -326,7 +325,9 @@ pub struct ContextInfo {
     pub server: Option<String>,
     pub namespace: Option<String>,
     pub pinned: bool,
-    /// Matches KUBERNETES_PROD_CONTEXTS.
+    /// Tier of this context, from its KUBERNETES_CONTEXTS entry.
+    pub tier: String,
+    /// The entry has the prod flag.
     pub prod: bool,
     pub probe: Option<Probe>,
 }
@@ -352,10 +353,7 @@ fn strip_userinfo(url: &str) -> String {
 
 impl Core {
     pub async fn context_list(&self, input: &ContextListIn) -> Result<ContextListOut, CoreError> {
-        let kc = Kubeconfig::read().map_err(|e| {
-            CoreError::config(format!("cannot read the kubeconfig: {e}"))
-                .hint("set KUBECONFIG, or create ~/.kube/config")
-        })?;
+        let kc = crate::client::read_kubeconfig()?;
         self.context_list_from(&kc, input).await
     }
 
@@ -365,7 +363,6 @@ impl Core {
         kc: &Kubeconfig,
         input: &ContextListIn,
     ) -> Result<ContextListOut, CoreError> {
-        self.guard.check_tier(Tier::Read)?;
         let pinned = self.pinned_context().await?.to_owned();
         let mut matching: Vec<ContextInfo> = kc
             .contexts
@@ -383,6 +380,7 @@ impl Core {
                     server,
                     namespace: ctx.and_then(|x| x.namespace.clone()),
                     pinned: c.name == pinned,
+                    tier: self.guard.tier_of(&c.name).to_string(),
                     prod: self.guard.is_prod(&c.name),
                     probe: None,
                 }
@@ -470,7 +468,6 @@ impl Core {
         &self,
         input: &ApiResourcesIn,
     ) -> Result<ApiResourcesOut, CoreError> {
-        self.guard.check_tier(Tier::Read)?;
         let conn = self.conn(input.context.as_deref()).await?;
         let d = conn.discovery(false).await?;
         let group = input
@@ -1091,7 +1088,6 @@ impl Core {
     }
 
     pub async fn events_list(&self, input: &EventsListIn) -> Result<EventsListOut, CoreError> {
-        self.guard.check_tier(Tier::Read)?;
         self.guard.check_sensitive(Sensitive::Logs)?;
         let mut selectors = vec![];
         if let Some(k) = input.involved_kind.as_deref() {
@@ -1481,7 +1477,6 @@ pub struct SecretGetOut {
 
 impl Core {
     pub async fn secret_get(&self, input: &SecretGetIn) -> Result<SecretGetOut, CoreError> {
-        self.guard.check_tier(Tier::Read)?;
         self.guard.check_sensitive(Sensitive::Secrets)?;
         let t = self
             .target(

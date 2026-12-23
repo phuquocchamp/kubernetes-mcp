@@ -33,13 +33,14 @@ pub struct WhoamiOut {
     /// API server URL pinned for this context.
     pub server: String,
     pub pinned_context: String,
-    /// The context matches KUBERNETES_PROD_CONTEXTS: the confirm flag is refused there.
+    /// The context's entry has the prod flag: the confirm flag is refused there.
     pub prod: bool,
     /// None when the cluster cannot tell (before Kubernetes 1.28, or no permission).
     pub identity: Option<Identity>,
+    /// The tier of this context, from its KUBERNETES_CONTEXTS entry.
     pub tier: String,
     pub sensitive: String,
-    /// Context globs from the config; the pinned context alone when none are set.
+    /// KUBERNETES_CONTEXTS entries (`context:tier[:prod]`); the pinned context at tier read when none are set.
     pub allowed_contexts: Vec<String>,
     /// Namespace the RBAC rules were evaluated in.
     pub rules_namespace: String,
@@ -50,7 +51,6 @@ pub struct WhoamiOut {
 
 impl Core {
     pub async fn whoami(&self, input: &WhoamiIn) -> Result<WhoamiOut, CoreError> {
-        self.guard.check_tier(crate::Tier::Read)?;
         let conn = self.conn(input.context.as_deref()).await?;
         let pinned = self.pinned_context().await?.to_owned();
         let rules_ns = match input.namespace.as_deref() {
@@ -114,10 +114,14 @@ impl Core {
             }
         }
 
-        let allowed_contexts = if self.guard.allowed_contexts().is_empty() {
-            vec![pinned.clone()]
+        let allowed_contexts = if self.guard.contexts().is_empty() {
+            vec![format!("{pinned}:read")]
         } else {
-            self.guard.allowed_contexts().to_vec()
+            self.guard
+                .contexts()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
         };
         Ok(WhoamiOut {
             prod: self.guard.is_prod(&conn.context),
@@ -125,7 +129,7 @@ impl Core {
             server: conn.server.clone(),
             pinned_context: pinned,
             identity,
-            tier: self.guard.tier().to_string(),
+            tier: self.guard.tier_of(&conn.context).to_string(),
             sensitive: self.guard.sensitive().to_string(),
             allowed_contexts,
             rules_namespace: rules_ns,

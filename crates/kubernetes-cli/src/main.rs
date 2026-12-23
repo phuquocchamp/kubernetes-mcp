@@ -49,7 +49,7 @@ async fn execute(cli: Cli) -> Result<Value, CoreError> {
         }
         Command::Check => {
             let core = Core::new(Config::from_env()?)?;
-            return Ok(run::check(&core).await);
+            return Ok(run::check(&core));
         }
         _ => {}
     }
@@ -89,9 +89,13 @@ async fn main() -> ExitCode {
         }
     };
     let text = cli.global.text();
+    let is_check = matches!(cli.command, Command::Check);
     match execute(cli).await {
         Ok(v) => {
             emit(&v, text);
+            if is_check && v["ok"] == json!(false) {
+                return ExitCode::from(errout::exit_code(Code::Config));
+            }
             ExitCode::SUCCESS
         }
         Err(e) => fail(&e, text),

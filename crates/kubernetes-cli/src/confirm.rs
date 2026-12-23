@@ -61,9 +61,10 @@ mod tests {
     use kubernetes_core::{Code, Config, ConfirmPath, PlanTarget};
 
     fn guard() -> Guard {
-        let cfg =
-            Config::from_lookup(|k| (k == "KUBERNETES_PROD_CONTEXTS").then(|| "*prod*".into()))
-                .unwrap();
+        let cfg = Config::from_lookup(|k| {
+            (k == "KUBERNETES_CONTEXTS").then(|| "*prod*:danger:prod, *:danger".into())
+        })
+        .unwrap();
         Guard::new(&cfg)
     }
 

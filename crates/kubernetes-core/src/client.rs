@@ -13,7 +13,7 @@ use kube::{
 };
 use tokio::sync::{OnceCell, RwLock};
 
-use crate::{CoreError, config::Config};
+use crate::{CoreError, config::Config, kubeconfig};
 
 /// A connection to one context. Cheap to share behind an `Arc`.
 pub struct Conn {
@@ -105,7 +105,7 @@ fn strip_userinfo(uri: &http::Uri) -> String {
 #[derive(Debug)]
 pub(crate) struct Pool {
     timeout: Duration,
-    pinned_cfg: Option<String>,
+    config: Config,
     pinned: OnceCell<String>,
     conns: Mutex<HashMap<String, Arc<OnceCell<Arc<Conn>>>>>,
 }
@@ -114,38 +114,51 @@ impl Pool {
     pub(crate) fn new(cfg: &Config) -> Self {
         Self {
             timeout: cfg.timeout,
-            pinned_cfg: cfg.context.clone(),
+            config: cfg.clone(),
             pinned: OnceCell::new(),
             conns: Mutex::new(HashMap::new()),
         }
     }
 
-    /// A pool whose only connection is `conn`, which is also the pinned context (tests).
-    pub(crate) fn with_conn(cfg: &Config, conn: Conn) -> Self {
+    /// A pool whose only connections are `conns`; the first is also the pinned context (tests).
+    pub(crate) fn with_conns(cfg: &Config, conns: Vec<Conn>) -> Self {
         let pool = Self::new(cfg);
-        let name = conn.context.clone();
-        let cell = OnceCell::new();
-        let _ = cell.set(Arc::new(conn));
-        pool.conns
-            .lock()
-            .unwrap()
-            .insert(name.clone(), Arc::new(cell));
-        let _ = pool.pinned.set(name);
+        let mut map = pool.conns.lock().unwrap();
+        for (i, conn) in conns.into_iter().enumerate() {
+            let name = conn.context.clone();
+            let cell = OnceCell::new();
+            let _ = cell.set(Arc::new(conn));
+            if i == 0 {
+                let _ = pool.pinned.set(name.clone());
+            }
+            map.insert(name, Arc::new(cell));
+        }
+        drop(map);
         pool
     }
 
-    /// KUBERNETES_CONTEXT, else the kubeconfig's current-context. Reads the kubeconfig file, not the cluster.
+    /// The default context, see `Config::default_context`. Reads the kubeconfig files, not the cluster,
+    /// and fails when an entry of KUBERNETES_CONTEXTS names a context the kubeconfig lacks.
     pub(crate) async fn pinned(&self) -> Result<&str, CoreError> {
         self.pinned
             .get_or_try_init(|| async {
-                if let Some(c) = &self.pinned_cfg {
-                    return Ok(c.clone());
+                let d = kubeconfig::discover();
+                for (file, why) in &d.skipped {
+                    tracing::warn!("kubeconfig file {} skipped: {why}", file.display());
                 }
-                let kc = read_kubeconfig()?;
-                kc.current_context.filter(|c| !c.is_empty()).ok_or_else(|| {
-                    CoreError::config("no context selected: the kubeconfig has no current-context")
-                        .hint("set KUBERNETES_CONTEXT in the MCP server config")
-                })
+                let kc = d.kubeconfig?;
+                let defined: Vec<&str> = kc.contexts.iter().map(|c| c.name.as_str()).collect();
+                if let Some(r) = self.config.unknown_contexts(&defined).first() {
+                    return Err(CoreError::config(format!(
+                        "{} entry '{r}' names context '{}', which is not in the kubeconfig",
+                        crate::config::ENV_CONTEXTS,
+                        r.pattern
+                    ))
+                    .hint(
+                        "fix the name in the server config, or add the context to the kubeconfig",
+                    ));
+                }
+                self.config.default_context(kc.current_context.as_deref())
             })
             .await
             .map(String::as_str)
@@ -212,11 +225,8 @@ fn server_in(kc: &Kubeconfig, context: &str) -> Result<String, CoreError> {
     Ok(strip_userinfo(&uri))
 }
 
-fn read_kubeconfig() -> Result<Kubeconfig, CoreError> {
-    Kubeconfig::read().map_err(|e| {
-        CoreError::config(format!("cannot read the kubeconfig: {e}"))
-            .hint("set KUBECONFIG, or create ~/.kube/config")
-    })
+pub(crate) fn read_kubeconfig() -> Result<Kubeconfig, CoreError> {
+    kubeconfig::discover().kubeconfig
 }
 
 /// kube-client inherits the process stdin for exec credential plugins unless

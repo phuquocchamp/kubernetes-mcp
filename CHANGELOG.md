@@ -18,16 +18,20 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `kubernetes-core` (no MCP types) and the `kubernetes-mcp` MCP server over stdio (rmcp 3.x), on kube 5.0.
-- 24 tools in three tiers (`KUBERNETES_TIER`): read (14) `whoami`, `can_i`, `context_list`, `api_resources`, `resource_list`, `resource_get`, `events_list`, `pod_logs`, `top`, `secret_get`, `workload_diagnose`, `traffic_trace`, `env_diff`, `rollout_watch`; write (20) adds `resource_apply`, `resource_patch`, `scale`, `rollout_restart`, `rollout_undo`, `rollout_guard`; danger (24) adds `resource_delete`, `node_drain`, `pod_exec`, `apply_force`.
-- Guard chain: tier, sensitive level (`KUBERNETES_SENSITIVE`), context allow list, name validation, and `KUBERNETES_ALLOWED` globs over `context/namespace/group/kind/name`; writes to `kube-system` are always denied.
+- 24 tools in three tiers, set per context in `KUBERNETES_CONTEXTS` (the server lists the tools of the highest tier, a call is checked against its own context): read (14) `whoami`, `can_i`, `context_list`, `api_resources`, `resource_list`, `resource_get`, `events_list`, `pod_logs`, `top`, `secret_get`, `workload_diagnose`, `traffic_trace`, `env_diff`, `rollout_watch`; write (20) adds `resource_apply`, `resource_patch`, `scale`, `rollout_restart`, `rollout_undo`, `rollout_guard`; danger (24) adds `resource_delete`, `node_drain`, `pod_exec`, `apply_force`.
+- Guard chain: tier of the context, sensitive level (`KUBERNETES_SENSITIVE`), the context entries, name validation, and `KUBERNETES_ALLOWED` globs over `context/namespace/group/kind/name`; writes to `kube-system` are always denied.
 - Redaction of Secret values, managed fields and tokens in text; cluster text is wrapped as untrusted data; output is capped.
-- Plans with blast radius for writes and danger tools; confirmation through an MCP dialog where the person retypes the object name, fails closed, and the `confirm` flag is refused on `KUBERNETES_PROD_CONTEXTS`.
+- Plans with blast radius for writes and danger tools; confirmation through an MCP dialog where the person retypes the object name, fails closed, and the `confirm` flag is refused on contexts with the `prod` flag.
+- One setting for what the agent may do where: `KUBERNETES_CONTEXTS`, comma-separated `context:tier[:prod]` entries (the context may be a glob, the first entry that matches wins, the first entry that is not a glob is the default context). It replaces the variables for the default context, the context allow list, the prod list and the global tier; setting any of them stops the start-up with a CONFIG error that shows the replacement. Unset: only the kubeconfig current-context, read only.
+- Kubeconfig discovery without `KUBECONFIG`: `~/.kube/config` plus `~/.kube/*.yaml` and `*.yml`, merged by the server; the same cluster, user or context name with different content in two files is a CONFIG error naming both files.
+- `kubernetes-mcp --check` and `kx check` list the kubeconfig files read and skipped, each context with its tier, prod flag and presence in the kubeconfig, the default context and the tools, and exit non-zero on errors.
+- `whoami` and `context_list` report the tier and prod flag of each context.
 - JSONL audit of write and danger operations (`KUBERNETES_AUDIT_FILE`).
 - Exec credential plugins (aws, gke-gcloud-auth-plugin, kubelogin) never receive the MCP stdin.
 - Claude skill `kubernetes`.
 - Claude Code plugin and marketplace, a launcher that downloads the release binary for the plugin version (curl, or `gh` for a private repository), checks its sha256 and caches it.
 - RBAC manifests per tier in `deploy/rbac/`.
 - Release workflow: binaries for macOS (arm64, x64), Linux (x64, arm64, musl via cargo-zigbuild) and Windows (x64) on each `v*` tag.
-- Scripts `mcp_smoke.py` (tool lists per tier) and `elicit_test.py` (delete confirmation against a stub API server).
+- Scripts `mcp_smoke.py` (tool lists per `KUBERNETES_CONTEXTS` value) and `elicit_test.py` (delete confirmation against a stub API server).
 
 [Unreleased]: https://github.com/phuquocchamp/kubernetes-mcp/commits/main

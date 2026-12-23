@@ -9,7 +9,10 @@
 
 use std::{fmt, str::FromStr};
 
-use crate::{CoreError, config::Config};
+use crate::{
+    CoreError,
+    config::{Config, ContextRule},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
@@ -75,10 +78,8 @@ const BUILTIN_DENY_MUTATION: &[&str] = &["*/kube-system/**"];
 
 #[derive(Debug, Clone)]
 pub struct Guard {
-    tier: Tier,
+    contexts: Vec<ContextRule>,
     sensitive: Sensitive,
-    allowed_contexts: Vec<String>,
-    prod_contexts: Vec<String>,
     allow: Vec<String>,
     deny: Vec<String>,
 }
@@ -86,58 +87,101 @@ pub struct Guard {
 impl Guard {
     pub fn new(cfg: &Config) -> Self {
         Self {
-            tier: cfg.tier,
+            contexts: cfg.contexts.clone(),
             sensitive: cfg.sensitive,
-            allowed_contexts: cfg.allowed_contexts.clone(),
-            prod_contexts: cfg.prod_contexts.clone(),
             allow: cfg.allow.clone(),
             deny: cfg.deny.clone(),
         }
     }
 
-    pub fn tier(&self) -> Tier {
-        self.tier
+    /// The highest tier of any entry; read when none are configured.
+    pub fn max_tier(&self) -> Tier {
+        self.contexts
+            .iter()
+            .map(|r| r.tier)
+            .max()
+            .unwrap_or(Tier::Read)
     }
 
     pub fn sensitive(&self) -> Sensitive {
         self.sensitive
     }
 
-    pub fn allowed_contexts(&self) -> &[String] {
-        &self.allowed_contexts
+    /// The entries in order; empty when only the kubeconfig's current-context is allowed.
+    pub fn contexts(&self) -> &[ContextRule] {
+        &self.contexts
     }
 
-    pub fn check_tier(&self, need: Tier) -> Result<(), CoreError> {
-        if need > self.tier {
+    /// The first entry that matches `ctx`. It alone decides tier and prod.
+    pub fn rule_for(&self, ctx: &str) -> Option<&ContextRule> {
+        self.contexts.iter().find(|r| r.matches(ctx))
+    }
+
+    /// Tier of `ctx`. Read when no entry matches: unset config, where only the current-context passes
+    /// `check_context`; a context no entry matches never gets that far.
+    pub fn tier_of(&self, ctx: &str) -> Tier {
+        self.rule_for(ctx).map_or(Tier::Read, |r| r.tier)
+    }
+
+    /// Server-wide gate: fails when no context allows `need`. Enforcement per call is `check_tier`.
+    pub fn check_any_tier(&self, need: Tier) -> Result<(), CoreError> {
+        if need > self.max_tier() {
             return Err(CoreError::denied(format!(
-                "operation requires tier {need}, the server runs with tier {}",
-                self.tier
+                "operation requires tier {need}, no context in {} allows it",
+                crate::config::ENV_CONTEXTS
             ))
-            .hint("a human must raise KUBERNETES_TIER in the MCP server config"));
+            .hint(format!(
+                "a human must raise a tier in {} in the MCP server config",
+                crate::config::ENV_CONTEXTS
+            )));
         }
         Ok(())
     }
 
-    /// The context must match KUBERNETES_ALLOWED_CONTEXTS; with none set, only the pinned default passes.
+    /// The tier `ctx` has (the first matching entry) must cover `need`.
+    pub fn check_tier(&self, ctx: &str, need: Tier) -> Result<(), CoreError> {
+        let have = self.tier_of(ctx);
+        if need <= have {
+            return Ok(());
+        }
+        let env = crate::config::ENV_CONTEXTS;
+        let hint = match self.rule_for(ctx) {
+            Some(r) => format!(
+                "a human must raise it in the {env} entry '{r}', for example '{}:{need}'",
+                r.pattern
+            ),
+            None => format!("a human must set {env}={ctx}:{need} in the MCP server config"),
+        };
+        Err(CoreError::denied(format!(
+            "operation requires tier {need}, context '{ctx}' has tier {have}"
+        ))
+        .hint(hint))
+    }
+
+    /// The context must match an entry; with none configured, only the default context passes.
     pub fn check_context(&self, ctx: &str, pinned: &str) -> Result<(), CoreError> {
         if self.context_allowed(ctx, pinned) {
             Ok(())
         } else {
-            Err(CoreError::denied(format!("context '{ctx}' is not allowed"))
-                .hint("KUBERNETES_ALLOWED_CONTEXTS excludes it; ask the user to change the server config"))
+            Err(
+                CoreError::denied(format!("context '{ctx}' is not allowed")).hint(format!(
+                    "{} has no entry for it; ask the user to add one in the server config",
+                    crate::config::ENV_CONTEXTS
+                )),
+            )
         }
     }
 
     pub fn context_allowed(&self, ctx: &str, pinned: &str) -> bool {
-        if self.allowed_contexts.is_empty() {
+        if self.contexts.is_empty() {
             ctx == pinned
         } else {
-            self.allowed_contexts.iter().any(|g| wildcard(g, ctx))
+            self.rule_for(ctx).is_some()
         }
     }
 
     pub fn is_prod(&self, ctx: &str) -> bool {
-        self.prod_contexts.iter().any(|g| wildcard(g, ctx))
+        self.rule_for(ctx).is_some_and(|r| r.prod)
     }
 
     /// Deny wins; an empty allow list allows everything. For `op_tier` write and
@@ -246,14 +290,17 @@ mod tests {
     use super::*;
 
     fn guard(allow: &[&str], deny: &[&str]) -> Guard {
-        Guard {
-            tier: Tier::Write,
-            sensitive: Sensitive::Logs,
-            allowed_contexts: vec![],
-            prod_contexts: vec!["*prod*".into()],
-            allow: allow.iter().map(|s| s.to_string()).collect(),
-            deny: deny.iter().map(|s| s.to_string()).collect(),
-        }
+        with_contexts("*prod*:write:prod, *:write", allow, deny)
+    }
+
+    fn with_contexts(contexts: &str, allow: &[&str], deny: &[&str]) -> Guard {
+        let mut g = Guard::new(
+            &Config::from_lookup(|k| (k == "KUBERNETES_CONTEXTS").then(|| contexts.into()))
+                .unwrap(),
+        );
+        g.allow = allow.iter().map(|s| s.to_string()).collect();
+        g.deny = deny.iter().map(|s| s.to_string()).collect();
+        g
     }
 
     fn t(g: &Guard, ctx: &str, ns: &str, group: &str, kind: &str, name: &str, tier: Tier) -> bool {
@@ -359,24 +406,63 @@ mod tests {
 
     #[test]
     fn contexts() {
-        let mut g = guard(&[], &[]);
+        let g = with_contexts("", &[], &[]);
         assert!(g.check_context("a", "a").is_ok());
         assert!(
             g.check_context("b", "a").is_err(),
-            "default is the pinned context only"
+            "unset: the default context only"
         );
-        g.allowed_contexts = vec!["kind-*".into(), "stg-*".into()];
+        assert_eq!(g.tier_of("a"), Tier::Read);
+        assert!(!g.is_prod("a"));
+        let g = with_contexts("kind-*:read, stg-*:write, prod-*:read:prod", &[], &[]);
         assert!(g.check_context("stg-eks", "kind-x").is_ok());
-        assert!(g.check_context("prod-eks", "kind-x").is_err());
+        assert!(g.check_context("other", "kind-x").is_err());
         assert!(g.is_prod("prod-eks") && !g.is_prod("stg-eks"));
     }
 
     #[test]
-    fn tier_and_sensitive() {
-        let g = guard(&[], &[]);
-        assert!(g.check_tier(Tier::Write).is_ok());
-        let e = g.check_tier(Tier::Danger).unwrap_err();
+    fn first_matching_entry_decides_tier_and_prod() {
+        let g = with_contexts("minikube:write, *:read:prod, minikube*:danger", &[], &[]);
+        assert_eq!(g.tier_of("minikube"), Tier::Write);
+        assert!(
+            !g.is_prod("minikube"),
+            "the later glob does not make it prod"
+        );
+        assert_eq!(
+            g.tier_of("minikube2"),
+            Tier::Read,
+            "the earlier catch-all wins"
+        );
+        assert!(g.is_prod("minikube2"));
+        assert_eq!(g.max_tier(), Tier::Danger);
+        let g = with_contexts("*:read, minikube:danger", &[], &[]);
+        assert_eq!(g.tier_of("minikube"), Tier::Read);
+    }
+
+    #[test]
+    fn tier_is_checked_per_context_and_the_hint_names_the_entry() {
+        let g = with_contexts("local:write, tpi*:read:prod", &[], &[]);
+        assert!(g.check_tier("local", Tier::Write).is_ok());
+        assert!(g.check_tier("tpi-a", Tier::Read).is_ok());
+        let e = g.check_tier("tpi-a", Tier::Write).unwrap_err();
         assert!(e.is(crate::Code::PolicyDenied));
+        let hint = e.hint.unwrap();
+        assert!(
+            hint.contains("KUBERNETES_CONTEXTS") && hint.contains("'tpi*:read:prod'"),
+            "{hint}"
+        );
+        assert!(g.check_tier("local", Tier::Danger).is_err());
+        assert!(g.check_any_tier(Tier::Write).is_ok());
+        assert!(g.check_any_tier(Tier::Danger).is_err());
+        let e = with_contexts("", &[], &[])
+            .check_tier("c", Tier::Write)
+            .unwrap_err();
+        assert!(e.hint.unwrap().contains("KUBERNETES_CONTEXTS=c:write"));
+    }
+
+    #[test]
+    fn sensitive_levels() {
+        let g = guard(&[], &[]);
         assert!(g.check_sensitive(Sensitive::Logs).is_ok());
         assert!(g.check_sensitive(Sensitive::Secrets).is_err());
         assert!(Sensitive::Secrets > Sensitive::Logs);

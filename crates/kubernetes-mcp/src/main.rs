@@ -16,15 +16,16 @@ const HELP: &str = "kubernetes-mcp: MCP server (stdio) for Kubernetes
 
 USAGE:
     kubernetes-mcp            serve MCP over stdin/stdout
-    kubernetes-mcp --check    validate KUBERNETES_* env, show the pinned context and the tools, then exit (no cluster call)
+    kubernetes-mcp --check    validate KUBERNETES_* env, read the kubeconfig files, show contexts, tiers and tools, then exit (no cluster call)
     kubernetes-mcp --version
 
 ENV:
-    KUBECONFIG                    kubeconfig path(s), default ~/.kube/config
-    KUBERNETES_CONTEXT            pinned default context, default the kubeconfig's current-context
-    KUBERNETES_ALLOWED_CONTEXTS   comma-separated context globs, default only the pinned context
-    KUBERNETES_PROD_CONTEXTS      comma-separated context globs; the confirm flag is refused there
-    KUBERNETES_TIER               read | write | danger, default read
+    KUBERNETES_CONTEXTS       comma-separated context:tier[:prod] entries, tier read | write | danger; the context may be a glob;
+                              the first entry that is not a glob is the default context; the first matching entry wins;
+                              default only the kubeconfig's current-context, read, not prod
+
+Optional:
+    KUBECONFIG                    kubeconfig path(s) as kubectl reads them; default ~/.kube/config plus ~/.kube/*.yaml and *.yml
     KUBERNETES_SENSITIVE          none | logs | secrets, default logs
     KUBERNETES_ALLOWED            comma-separated globs over context/namespace/group/kind/name, ! prefix denies
     KUBERNETES_AUDIT_FILE         audit JSONL path, default stderr
@@ -69,26 +70,25 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    for w in core.config().warnings() {
-        eprintln!("kubernetes-mcp: warning: {w}");
+    if arg.is_none() {
+        for w in core.config().warnings() {
+            eprintln!("kubernetes-mcp: warning: {w}");
+        }
     }
     let server = server::KubernetesServer::new(core.clone());
 
     if arg.as_deref() == Some("--check") {
-        let ctx = match core.pinned_context().await {
-            Ok(c) => c.to_owned(),
-            Err(e) => format!("not resolved ({e})"),
+        let mut report = core.check();
+        report.tools = server.tool_names();
+        eprint!("{}", report.text());
+        return if report.ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
         };
-        eprintln!(
-            "ok\ncontext: {ctx}\ntier: {}\nsensitive: {}\ntools: {}",
-            core.tier(),
-            core.guard().sensitive(),
-            server.tool_names().join(", ")
-        );
-        return ExitCode::SUCCESS;
     }
 
-    tracing::info!(tier = %core.tier(), "starting kubernetes-mcp on stdio");
+    tracing::info!(max_tier = %core.max_tier(), "starting kubernetes-mcp on stdio");
     let service = match server.serve(stdio()).await {
         Ok(s) => s,
         Err(e) => {

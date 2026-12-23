@@ -107,7 +107,6 @@ pub(crate) fn process_log(
 
 impl Core {
     pub async fn pod_logs(&self, input: &PodLogsIn) -> Result<PodLogsOut, CoreError> {
-        self.guard.check_tier(Tier::Read)?;
         self.guard.check_sensitive(Sensitive::Logs)?;
         let re = input
             .grep

@@ -153,9 +153,9 @@ td{border-bottom:1px solid var(--line);padding:8px 10px 8px 0;vertical-align:top
 <thead><tr><th>Thành phần</th><th>jenkins-mcp</th><th>bitbucket-mcp</th><th>kubernetes-mcp (đề xuất)</th></tr></thead>
 <tbody>
 <tr><td>Core crate</td><td><code>jenkins-core</code></td><td><code>bitbucket-core</code></td><td><code>kubernetes-core</code> (kube-rs, không MCP)</td></tr>
-<tr><td>Tier</td><td><code>JENKINS_TIER</code></td><td><code>BITBUCKET_TIER</code></td><td><code>KUBERNETES_TIER</code> read / write / danger</td></tr>
+<tr><td>Tier</td><td><code>JENKINS_TIER</code></td><td><code>BITBUCKET_TIER</code></td><td>tier read / write / danger cho từng context trong <code>KUBERNETES_CONTEXTS</code></td></tr>
 <tr><td>Phạm vi</td><td><code>JENKINS_ALLOWED_JOBS</code></td><td><code>BITBUCKET_ALLOWED_REPOS</code></td><td><code>KUBERNETES_ALLOWED</code> glob trên <code>context/ns/group/kind/name</code>, có <code>!</code></td></tr>
-<tr><td>Trục mới</td><td></td><td></td><td><code>KUBERNETES_CONTEXT</code> pin, <code>KUBERNETES_PROD_CONTEXTS</code>, <code>KUBERNETES_SENSITIVE</code></td></tr>
+<tr><td>Trục mới</td><td></td><td></td><td><code>KUBERNETES_CONTEXTS</code> (<code>context:tier[:prod]</code>), <code>KUBERNETES_SENSITIVE</code></td></tr>
 <tr><td>Một lần gọi</td><td><code>build_diagnose</code></td><td><code>pr_review_bundle</code></td><td><code>workload_diagnose</code>, <code>traffic_trace</code>, <code>env_diff</code></td></tr>
 <tr><td>Server tự chờ</td><td><code>build_watch</code></td><td><code>pr_watch</code></td><td><code>rollout_watch</code>, <code>rollout_guard</code></td></tr>
 <tr><td>Xác nhận</td><td>elicitation cho <code>build_stop</code></td><td><code>Confirmed&lt;DangerPlan&gt;</code></td><td><code>Confirmed&lt;Plan&gt;</code> + dry-run diff + blast radius</td></tr>
@@ -204,7 +204,7 @@ td{border-bottom:1px solid var(--line);padding:8px 10px 8px 0;vertical-align:top
 
 <section class="band" id="confirm"><div class="wrap">
 <h2>Xác nhận danger: dialog trước, cờ chỉ ngoài prod</h2>
-<p>Pattern nhà (bitbucket <code>danger.rs</code>) là <b>dialog hoặc cờ</b>: nếu client hiện được elicitation thì hỏi người và không tin <code>confirm=true</code> của agent; nếu không, chấp nhận <code>confirm=true</code> (<code>Confirmed::by_flag</code>). Nói chính xác: pattern này fail-closed với client có dialog, còn với client không có dialog thì dựa vào cờ. Với Kubernetes, đề xuất giữ cờ (cần cho <code>claude -p</code> và CI, nơi elicitation bị huỷ) <b>nhưng từ chối cờ khi context khớp <code>KUBERNETES_PROD_CONTEXTS</code></b>. So sánh: containers/kubernetes-mcp-server mặc định <code>confirmation_fallback = "allow"</code>, tức là fail-open.</p>
+<p>Pattern nhà (bitbucket <code>danger.rs</code>) là <b>dialog hoặc cờ</b>: nếu client hiện được elicitation thì hỏi người và không tin <code>confirm=true</code> của agent; nếu không, chấp nhận <code>confirm=true</code> (<code>Confirmed::by_flag</code>). Nói chính xác: pattern này fail-closed với client có dialog, còn với client không có dialog thì dựa vào cờ. Với Kubernetes, đề xuất giữ cờ (cần cho <code>claude -p</code> và CI, nơi elicitation bị huỷ) <b>nhưng từ chối cờ khi context có cờ <code>prod</code> trong <code>KUBERNETES_CONTEXTS</code></b>. So sánh: containers/kubernetes-mcp-server mặc định <code>confirmation_fallback = "allow"</code>, tức là fail-open.</p>
 <figure>
 <div class="dg"><svg viewBox="0 0 1000 470" role="img" aria-label="Luồng xác nhận: lập plan, nếu client có elicitation thì hỏi người gõ tên object, nếu không thì chỉ chấp nhận cờ confirm ngoài prod, sau đó thực thi với precondition và ghi audit">
 <defs><marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
@@ -485,10 +485,7 @@ codegen-units = 1</pre>
 <div class="cols">
 <div><h3>Cấu hình (env, giống nhà)</h3>
 <pre>KUBECONFIG=~/.kube/config
-KUBERNETES_CONTEXT=stg-eks                 # pin lúc khởi động
-KUBERNETES_ALLOWED_CONTEXTS='kind-*,stg-*'
-KUBERNETES_PROD_CONTEXTS='*prod*'          # cờ confirm bị từ chối
-KUBERNETES_TIER=read                       # read | write | danger
+KUBERNETES_CONTEXTS='stg-eks:write, kind-*:write, prod*:read:prod'   # context:tier[:prod]
 KUBERNETES_SENSITIVE=logs                  # none | logs | secrets
 KUBERNETES_ALLOWED='*/shop/**,!*/kube-system/**'
 KUBERNETES_AUDIT_FILE=~/.kube/mcp-audit.jsonl</pre></div>

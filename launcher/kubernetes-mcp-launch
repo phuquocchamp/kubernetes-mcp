@@ -14,8 +14,7 @@ REPO="phuquocchamp/kubernetes-mcp"
 log() { echo "kubernetes-mcp-launch: $*" >&2; }
 
 # plugin.json passes unset variables as empty strings: treat them as unset.
-for v in KUBECONFIG KUBERNETES_CONTEXT KUBERNETES_ALLOWED_CONTEXTS KUBERNETES_PROD_CONTEXTS \
-  KUBERNETES_ALLOWED KUBERNETES_AUDIT_FILE; do
+for v in KUBECONFIG KUBERNETES_CONTEXTS KUBERNETES_ALLOWED KUBERNETES_AUDIT_FILE; do
   eval "[ -n \"\${$v:-}\" ] || unset $v"
 done
 

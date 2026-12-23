@@ -1060,7 +1060,7 @@ impl Core {
     }
 
     async fn pod_exec_plan_inner(&self, p: &ExecIn) -> Result<Plan, CoreError> {
-        self.guard.check_tier(Tier::Danger)?;
+        self.guard.check_any_tier(Tier::Danger)?;
         self.guard.check_sensitive(Sensitive::Secrets)?;
         validate_argv(&p.argv)?;
         let (_, _, plan) = self
