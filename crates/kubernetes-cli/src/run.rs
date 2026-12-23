@@ -159,28 +159,17 @@ pub async fn run(core: &Core, req: Req, prompt: bool) -> Result<Value, CoreError
     }
 }
 
-/// `kx check`: validates the environment, contacts no cluster.
-pub async fn check(core: &Core) -> Value {
-    let (context, context_error) = match core.pinned_context().await {
-        Ok(c) => (Some(c.to_owned()), None),
-        Err(e) => (None, Some(e.message)),
-    };
-    let cfg = core.config();
-    let commands: Vec<&str> = COMMANDS
+/// `kx check`: validates the environment and reads the kubeconfig files, contacts no cluster.
+/// `ok` is false when something is wrong; the caller turns that into the exit code.
+pub fn check(core: &Core) -> Value {
+    let mut report = core.check();
+    report.tools = COMMANDS
         .iter()
-        .filter(|(_, t)| *t <= core.tier())
-        .map(|(n, _)| *n)
+        .filter(|(_, t)| *t <= core.max_tier())
+        .map(|(n, _)| (*n).to_owned())
         .collect();
-    json!({
-        "ok": true,
-        "context": context,
-        "context_error": context_error,
-        "tier": core.tier().to_string(),
-        "sensitive": core.guard().sensitive().to_string(),
-        "allowed_contexts": cfg.allowed_contexts,
-        "prod_contexts": cfg.prod_contexts,
-        "audit_file": cfg.audit_file,
-        "commands": commands,
-        "warnings": cfg.warnings(),
-    })
+    let commands = std::mem::take(&mut report.tools);
+    let mut v = json!(report);
+    v["commands"] = json!(commands);
+    v
 }

@@ -61,7 +61,7 @@ pub struct Plan {
     /// Action parameters that are part of the plan (argv for exec, grace period, ...).
     pub params: Value,
     pub warnings: Vec<String>,
-    /// The context matched KUBERNETES_PROD_CONTEXTS when the plan was made.
+    /// The context's KUBERNETES_CONTEXTS entry had the prod flag when the plan was made.
     pub prod: bool,
 }
 
@@ -259,7 +259,7 @@ impl Confirmed<Plan> {
 
     /// The agent passed confirm=true after the user approved the plan in chat, together with the
     /// `plan_hash` of that plan: a flag for another plan (or none) is NEEDS_CONFIRMATION with the
-    /// current plan and its hash. POLICY_DENIED when the context matches KUBERNETES_PROD_CONTEXTS.
+    /// current plan and its hash. POLICY_DENIED when the context has the prod flag.
     pub fn by_flag(plan: Plan, guard: &Guard, plan_hash: Option<&str>) -> Result<Self, CoreError> {
         if plan.prod || guard.is_prod(&plan.context) {
             return Err(CoreError::denied(format!(
@@ -340,9 +340,10 @@ mod tests {
     use crate::Config;
 
     fn guard() -> Guard {
-        let cfg =
-            Config::from_lookup(|k| (k == "KUBERNETES_PROD_CONTEXTS").then(|| "*prod*".into()))
-                .unwrap();
+        let cfg = Config::from_lookup(|k| {
+            (k == "KUBERNETES_CONTEXTS").then(|| "*prod*:danger:prod, *:danger".into())
+        })
+        .unwrap();
         Guard::new(&cfg)
     }
 
@@ -377,6 +378,39 @@ mod tests {
         let h = stg.hash();
         let ok = Confirmed::by_flag(stg, &g, Some(&h)).unwrap();
         assert_eq!(ok.path(), ConfirmPath::Flag);
+    }
+
+    #[test]
+    fn prod_flag_of_the_context_entry_refuses_flag_and_terminal() {
+        let cfg = Config::from_lookup(|k| {
+            (k == "KUBERNETES_CONTEXTS").then(|| "stg:danger, tpi*:danger:prod, *:danger".into())
+        })
+        .unwrap();
+        let g = Guard::new(&cfg);
+        let mk = |ctx: &str| {
+            let mut p = plan(ctx);
+            p.prod = g.is_prod(ctx);
+            p
+        };
+        let prod = mk("tpi-east");
+        assert!(prod.prod);
+        let h = prod.hash();
+        assert!(
+            Confirmed::by_flag(prod.clone(), &g, Some(&h))
+                .unwrap_err()
+                .is(Code::PolicyDenied)
+        );
+        assert!(
+            Confirmed::by_terminal(prod, &g)
+                .unwrap_err()
+                .is(Code::PolicyDenied)
+        );
+        let other = mk("stg");
+        assert!(!other.prod);
+        assert_eq!(
+            Confirmed::by_terminal(other, &g).unwrap().path(),
+            ConfirmPath::Terminal
+        );
     }
 
     #[test]

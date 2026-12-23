@@ -1,5 +1,5 @@
 # kubernetes-mcp RBAC, tier: write.
-# The in-server tiers (KUBERNETES_TIER) are a guardrail; Kubernetes RBAC is the boundary.
+# The in-server tiers (per context in KUBERNETES_CONTEXTS) are a guardrail; Kubernetes RBAC is the boundary.
 # Bind the kubeconfig user the server runs as to this role, so that a bug or a bypass in the
 # server still cannot do more than the role allows. Read plus create, patch and update on workloads, services and configmaps.
 # Subject: ServiceAccount kubernetes-mcp-write in namespace kubernetes-mcp. Replace it with your own user or group

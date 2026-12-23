@@ -2,10 +2,12 @@
 //! services the MCP server (and later the `kx` CLI) call. It knows nothing about MCP or CLI types.
 
 mod audit;
+mod check;
 mod client;
 pub mod config;
 pub mod error;
 pub mod guard;
+pub mod kubeconfig;
 pub mod names;
 pub mod plan;
 pub mod redact;
@@ -17,6 +19,7 @@ pub mod text;
 use std::{sync::Arc, time::Duration};
 
 pub use audit::{Audit, AuditEntry};
+pub use check::{CheckContext, CheckReport};
 pub use client::Conn;
 pub use config::Config;
 pub use error::{Code, CoreError};
@@ -50,8 +53,16 @@ impl Core {
     /// A core whose single context `context` talks to `url` without any kubeconfig
     /// (wiremock tests). `context` is also the pinned default context.
     pub fn for_test(cfg: Config, context: &str, url: &str) -> Result<Self, CoreError> {
-        let conn = client::conn_for_url(context, url, cfg.timeout)?;
-        let pool = Pool::with_conn(&cfg, conn);
+        Self::for_test_contexts(cfg, &[(context, url)])
+    }
+
+    /// Like `for_test` with several `(context, url)` pairs; the first is the pinned default context.
+    pub fn for_test_contexts(cfg: Config, contexts: &[(&str, &str)]) -> Result<Self, CoreError> {
+        let conns = contexts
+            .iter()
+            .map(|(c, url)| client::conn_for_url(c, url, cfg.timeout))
+            .collect::<Result<Vec<_>, _>>()?;
+        let pool = Pool::with_conns(&cfg, conns);
         Ok(Self::build(cfg, pool))
     }
 
@@ -68,8 +79,9 @@ impl Core {
     pub fn config(&self) -> &Config {
         &self.cfg
     }
-    pub fn tier(&self) -> Tier {
-        self.guard.tier()
+    /// The highest tier of any configured context: the tools registered are those up to it.
+    pub fn max_tier(&self) -> Tier {
+        self.guard.max_tier()
     }
     pub fn guard(&self) -> &Guard {
         &self.guard
@@ -82,20 +94,27 @@ impl Core {
         self.cfg.timeout
     }
 
-    /// The pinned default context: KUBERNETES_CONTEXT or the kubeconfig's current-context.
+    /// The default context: the first concrete KUBERNETES_CONTEXTS entry, else the kubeconfig's current-context.
     pub async fn pinned_context(&self) -> Result<&str, CoreError> {
         self.pool.pinned().await
     }
 
-    /// The connection for `context` (default: the pinned one) after the context guard.
+    /// The connection for `context` (default: the pinned one) after the context guard, for reading.
     /// Created on first use; the first use records the server URL.
     pub async fn conn(&self, context: Option<&str>) -> Result<Arc<Conn>, CoreError> {
+        self.conn_at(Tier::Read, context).await
+    }
+
+    /// Like `conn`, and the context's own tier must cover `tier`. Anything that changes a cluster
+    /// goes through this (via `target`); no request has been sent when it fails.
+    pub async fn conn_at(&self, tier: Tier, context: Option<&str>) -> Result<Arc<Conn>, CoreError> {
         let pinned = self.pinned_context().await?;
         let ctx = context
             .map(str::trim)
             .filter(|c| !c.is_empty())
             .unwrap_or(pinned);
         self.guard.check_context(ctx, pinned)?;
+        self.guard.check_tier(ctx, tier)?;
         self.pool.conn(ctx).await
     }
 

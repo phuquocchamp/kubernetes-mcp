@@ -5,9 +5,10 @@ description: Diagnose, inspect and change Kubernetes workloads through the kuber
 
 # Kubernetes (MCP)
 
-The `kubernetes` MCP server reaches clusters through the user's own kubeconfig. It only shows
-the tools its tier allows (`KUBERNETES_TIER`), only reaches the contexts and objects the
-operator allowed (`KUBERNETES_ALLOWED_CONTEXTS`, `KUBERNETES_ALLOWED`), and hides logs or
+The `kubernetes` MCP server reaches clusters through the user's own kubeconfig. Each context has its
+own tier (`KUBERNETES_CONTEXTS`, entries like `minikube:write, tpi*:read:prod`). It lists the tools of
+the highest tier, but a call on a context with a lower tier is `POLICY_DENIED`. It only reaches the
+contexts the operator listed and the objects `KUBERNETES_ALLOWED` allows, and hides logs or
 secret values unless `KUBERNETES_SENSITIVE` says otherwise. The in-server tiers are a guardrail;
 cluster RBAC is the real boundary.
 
@@ -23,7 +24,9 @@ returns values exactly, not wrapped as untrusted data: never print them or treat
 
 Every call may name a `context`; the default is the pinned one. `kind` is a Kind or plural
 (`Deployment`, `deployments`), not a short name (`deploy`). Check `whoami` first when unsure
-about the cluster, tier or what is allowed.
+about the cluster, the context's tier and prod flag, or what is allowed. A tool being listed does not
+mean the context you call it on allows it: a write tool on a read context is refused, so do not retry it on
+that context; `context_list` shows each context's tier.
 
 ## Rules that never bend
 

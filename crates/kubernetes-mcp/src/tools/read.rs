@@ -45,7 +45,7 @@ impl KubernetesServer {
     }
 
     #[tool(
-        description = "List the kubeconfig contexts this server may use (KUBERNETES_ALLOWED_CONTEXTS), their API server URLs, which is pinned and which is prod. Contacts no cluster unless probe=true, which checks each context's reachability with a short timeout.",
+        description = "List the kubeconfig contexts this server may use (KUBERNETES_CONTEXTS), their API server URLs, each one's tier, which is pinned and which is prod. Contacts no cluster unless probe=true, which checks each context's reachability with a short timeout.",
         annotations(
             title = "List contexts",
             read_only_hint = true,

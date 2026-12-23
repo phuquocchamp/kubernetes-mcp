@@ -12,9 +12,9 @@ use wiremock::{
 /// Context name used by `core`.
 pub const CTX: &str = "test";
 
-/// Config from `(key, value)` pairs on top of KUBERNETES_TIER=danger.
+/// Config from `(key, value)` pairs on top of KUBERNETES_CONTEXTS=test:danger.
 pub fn config(extra: &[(&str, &str)]) -> Config {
-    let mut env = vec![("KUBERNETES_TIER", "danger")];
+    let mut env = vec![("KUBERNETES_CONTEXTS", "test:danger")];
     env.extend_from_slice(extra);
     Config::from_lookup(|k| {
         env.iter()

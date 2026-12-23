@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Stdio smoke test: initialize and tools/list per tier against the built server.
+"""Stdio smoke test: initialize and tools/list per KUBERNETES_CONTEXTS value against the built server.
 
     python3 -I scripts/mcp_smoke.py --bin target/debug/kubernetes-mcp
 
 Uses a KUBECONFIG that does not exist: the server must still start and list
-tools, because nothing contacts a cluster before a tool call. Exits nonzero on
-any mismatch with the tool sets in docs/CONTRACT.md section 2.
+tools, because nothing contacts a cluster before a tool call. The highest tier of
+any entry decides the tool set. Exits nonzero on any mismatch with the tool sets
+in docs/CONTRACT.md section 2.
 """
 import argparse
 import json
@@ -27,14 +28,21 @@ EXPECTED = {
     "danger": set(READ + WRITE + DANGER),
 }
 COUNTS = {"read": 14, "write": 20, "danger": 24}
+# KUBERNETES_CONTEXTS value -> highest tier of its entries
+CASES = [
+    ("ctx:read", "read"),
+    ("ctx:write", "write"),
+    ("ctx:danger", "danger"),
+    ("a:write, b:read", "write"),
+]
 
 
-def session(binary, tier, missing_kubeconfig):
+def session(binary, contexts, missing_kubeconfig):
     env = dict(os.environ)
     for k in [k for k in env if k.startswith("KUBERNETES_")]:
         del env[k]
     env["KUBECONFIG"] = missing_kubeconfig
-    env["KUBERNETES_TIER"] = tier
+    env["KUBERNETES_CONTEXTS"] = contexts
     p = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, env=env, text=True)
 
@@ -77,11 +85,11 @@ def main():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
         missing = os.path.join(tmp, "no-such-kubeconfig")
-        for tier in ("read", "write", "danger"):
+        for contexts, tier in CASES:
             try:
-                init, tools = session(binary, tier, missing)
+                init, tools = session(binary, contexts, missing)
             except (RuntimeError, OSError, ValueError) as e:
-                print(f"FAIL tier={tier}: {e}")
+                print(f"FAIL contexts={contexts!r}: {e}")
                 ok = False
                 continue
             names = [t["name"] for t in tools]
@@ -99,7 +107,7 @@ def main():
                 if t["name"] in DANGER and a.get("destructiveHint") is not True:
                     problems.append(f"{t['name']}: destructiveHint is not true")
             ok &= not problems
-            print(f"{'ok  ' if not problems else 'FAIL'} tier={tier:<6} protocol={init['protocolVersion']} "
+            print(f"{'ok  ' if not problems else 'FAIL'} contexts={contexts!r:<18} tier={tier:<6} protocol={init['protocolVersion']} "
                   f"server={init['serverInfo']['name']} tools={len(names)}")
             for line in problems:
                 print(f"     {line}")

@@ -29,6 +29,8 @@ One stable exit code per core error code. Check the exit code first; on a non-ze
 | 9 | UNREACHABLE | cluster not reachable, usually retryable |
 | 130 | CANCELLED | the call was cancelled |
 
+A command whose context has a lower tier than the command needs is POLICY_DENIED (exit 4); the hint names the `KUBERNETES_CONTEXTS` entry.
+
 The mapping lives in `src/errout.rs` and is covered by a unit test over every code.
 
 ## Commands
@@ -62,8 +64,9 @@ Same inputs as the 24 MCP tools. Flags map one to one onto the core input fields
 | `exec POD [-c C] -- ARGV...` | pod_exec | danger, sensitive secrets |
 | `apply-force -f FILE\|-` | apply_force | danger |
 
-Also `kx version [--json]` and `kx check` (validates the environment, shows the pinned context and the
-commands the tier allows, contacts no cluster). Global flags: `--context`, `-n/--namespace`, `--output`,
+Also `kx version [--json]` and `kx check` (validates the environment, reads the kubeconfig files, lists the files read and skipped,
+each context with its tier, prod flag and whether the kubeconfig has it, the default context and the commands the highest tier allows;
+exits 8 when something is wrong; contacts no cluster). Global flags: `--context`, `-n/--namespace`, `--output`,
 `--json`, `--json-input`, `--input-file`, `--no-input`. Short kinds such as `deploy` are not resolved (core v1).
 
 ## Escape hatch
@@ -83,7 +86,7 @@ Danger commands (`delete`, `drain`, `exec`, `apply-force`) use core's `Plan` and
    stderr, exit 7. The refusal is audited as `needs_confirmation`.
 2. With `--confirm --plan-hash HASH`: `Confirmed::by_flag`. HASH is the `plan_hash` of the plan the
    user approved. `--confirm` with a missing or different hash prints the current plan and exits 7.
-   Contexts matching `KUBERNETES_PROD_CONTEXTS` are refused with POLICY_DENIED (exit 4).
+   Contexts whose `KUBERNETES_CONTEXTS` entry has the `prod` flag are refused with POLICY_DENIED (exit 4).
 3. Without `--confirm`, when stdin and stderr are terminals and `--no-input` is absent: the plan is
    shown on stderr and the human retypes the object name. A match is `Confirmed::by_terminal`
    (audited as `"confirm":"terminal"`); a mismatch is POLICY_DENIED. An agent with a shell can fake a

@@ -24,15 +24,16 @@ EXIT CODES (stable, one per error code):
 CONFIRMATION (delete, drain, exec, apply-force):
     Without --confirm the plan is printed on stdout (with its plan_hash) and the command exits 7.
     --confirm --plan-hash HASH is accepted only after the user approved that plan, and never on
-    contexts matching KUBERNETES_PROD_CONTEXTS (POLICY_DENIED, exit 4). --confirm with a missing
+    contexts whose KUBERNETES_CONTEXTS entry has the prod flag (POLICY_DENIED, exit 4). --confirm with a missing
     or different hash prints the current plan and exits 7. Always pass --no-input when you are an agent.
     In a terminal, without --confirm, the human is asked to retype the object name;
     that approval is audited as the dialog path. Nothing else is read as an approval.
 
 ENV (same as kubernetes-mcp):
-    KUBECONFIG, KUBERNETES_CONTEXT, KUBERNETES_ALLOWED_CONTEXTS, KUBERNETES_PROD_CONTEXTS,
-    KUBERNETES_TIER (read | write | danger), KUBERNETES_SENSITIVE (none | logs | secrets),
-    KUBERNETES_ALLOWED, KUBERNETES_AUDIT_FILE, KUBERNETES_MAX_OUTPUT, KUBERNETES_TIMEOUT_SECS
+    KUBERNETES_CONTEXTS: comma-separated context:tier[:prod] entries (tier read | write | danger;
+    the context may be a glob; the first entry that is not a glob is the default context).
+    Optional: KUBECONFIG, KUBERNETES_SENSITIVE (none | logs | secrets), KUBERNETES_ALLOWED,
+    KUBERNETES_AUDIT_FILE, KUBERNETES_MAX_OUTPUT, KUBERNETES_TIMEOUT_SECS
 
 ESCAPE HATCH:
     --json-input '<json>' or --input-file PATH ('-' is stdin) passes the core input
@@ -134,9 +135,9 @@ pub struct Obj {
 pub enum Command {
     /// Print the kx version
     Version,
-    /// Validate the KUBERNETES_* environment and show the pinned context; contacts no cluster
+    /// Validate the KUBERNETES_* environment, list the kubeconfig files and contexts; contacts no cluster
     Check,
-    /// Show the cluster identity, tier, sensitive level and RBAC warnings
+    /// Show the cluster identity, the context's tier, sensitive level and RBAC warnings
     Whoami,
     /// Ask the cluster's authorizer whether a verb is allowed
     CanI(CanI),

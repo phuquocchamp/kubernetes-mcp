@@ -1,5 +1,5 @@
 # kubernetes-mcp RBAC, tier: danger.
-# The in-server tiers (KUBERNETES_TIER) are a guardrail; Kubernetes RBAC is the boundary.
+# The in-server tiers (per context in KUBERNETES_CONTEXTS) are a guardrail; Kubernetes RBAC is the boundary.
 # Bind the kubeconfig user the server runs as to this role, so that a bug or a bypass in the
 # server still cannot do more than the role allows. Write plus delete, exec, eviction, node patch and secret get.
 # Subject: ServiceAccount kubernetes-mcp-danger in namespace kubernetes-mcp. Replace it with your own user or group

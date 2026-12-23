@@ -36,13 +36,20 @@ fn version_prints_json_on_stdout() {
 
 #[test]
 fn check_validates_the_env_without_a_cluster() {
+    let file = std::env::temp_dir().join(format!("kx-check-{}.yaml", std::process::id()));
+    std::fs::write(
+        &file,
+        "apiVersion: v1\nkind: Config\ncurrent-context: stg\nclusters:\n- name: c\n  cluster:\n    server: https://127.0.0.1:1\ncontexts:\n- name: stg\n  context:\n    cluster: c\n    user: u\nusers:\n- name: u\n  user: {}\n",
+    )
+    .unwrap();
     let out = kx(
         &["check"],
         &[
-            ("KUBECONFIG", "/nonexistent/kubeconfig"),
-            ("KUBERNETES_TIER", "write"),
+            ("KUBECONFIG", file.to_str().unwrap()),
+            ("KUBERNETES_CONTEXTS", "stg:write"),
         ],
     );
+    std::fs::remove_file(&file).ok();
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -51,7 +58,9 @@ fn check_validates_the_env_without_a_cluster() {
     );
     let v = json(&out.stdout);
     assert_eq!(v["ok"], true);
-    assert_eq!(v["tier"], "write");
+    assert_eq!(v["default_context"], "stg");
+    assert_eq!(v["contexts"][0]["tier"], "write");
+    assert_eq!(v["contexts"][0]["in_kubeconfig"], true);
     let cmds: Vec<&str> = v["commands"]
         .as_array()
         .unwrap()
@@ -67,10 +76,30 @@ fn check_validates_the_env_without_a_cluster() {
 
 #[test]
 fn check_with_a_bad_env_is_a_config_error() {
-    let out = kx(&["check"], &[("KUBERNETES_TIER", "root")]);
+    for (key, value) in [
+        ("KUBERNETES_CONTEXTS", "stg:root"),
+        ("KUBERNETES_TIER", "write"),
+    ] {
+        let out = kx(&["check"], &[(key, value)]);
+        assert_eq!(out.status.code(), Some(8), "{key}");
+        assert!(out.stdout.is_empty());
+        assert_eq!(json(&out.stderr)["error"]["code"], "CONFIG");
+    }
+}
+
+#[test]
+fn check_fails_when_a_listed_context_is_not_in_the_kubeconfig() {
+    let out = kx(
+        &["check"],
+        &[
+            ("KUBECONFIG", "/nonexistent/kubeconfig"),
+            ("KUBERNETES_CONTEXTS", "stg:write"),
+        ],
+    );
     assert_eq!(out.status.code(), Some(8));
-    assert!(out.stdout.is_empty());
-    assert_eq!(json(&out.stderr)["error"]["code"], "CONFIG");
+    let v = json(&out.stdout);
+    assert_eq!(v["ok"], false);
+    assert!(!v["errors"].as_array().unwrap().is_empty());
 }
 
 #[test]

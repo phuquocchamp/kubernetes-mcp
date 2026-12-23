@@ -68,13 +68,13 @@ impl Target {
 
 impl Core {
     /// Runs the guard chain for one object or list and returns where to send the request:
-    /// 1. tier, 2. context allowlist and pin, 3. name and namespace validation,
+    /// 1. tier, 2. context entry and its tier, 3. name and namespace validation,
     /// 4. kind resolution (discovery, one cached read), 5. allow/deny and built-in denies.
     ///
     /// Any failure means the guarded request was not sent.
     pub async fn target(&self, tier: Tier, req: &TargetReq<'_>) -> Result<Target, CoreError> {
-        self.guard.check_tier(tier)?;
-        let conn = self.conn(req.context).await?;
+        self.guard.check_any_tier(tier)?;
+        let conn = self.conn_at(tier, req.context).await?;
         let name = req.name.map(K8sName::parse).transpose()?;
         let ns_in = req.namespace.map(NsName::parse).transpose()?;
         let resolved = self.resolve_kind(&conn, req.api_version, req.kind).await?;

@@ -95,9 +95,8 @@ impl CoreError {
             E::Api(status) => from_status(&status, what),
             E::Auth(_) => auth_failed(),
             E::InferKubeconfig(e) => Self::config(format!("kubeconfig problem: {e}")),
-            E::InferConfig(_) => {
-                Self::config("no usable kubeconfig").hint("set KUBECONFIG or KUBERNETES_CONTEXT")
-            }
+            E::InferConfig(_) => Self::config("no usable kubeconfig")
+                .hint("set KUBECONFIG, or create ~/.kube/config"),
             E::HyperError(_) | E::Service(_) | E::HttpError(_) | E::ReadEvents(_) => {
                 unreachable_api(&e)
             }

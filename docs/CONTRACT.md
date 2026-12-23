@@ -14,7 +14,9 @@ Cargo.toml, rust-toolchain.toml, docs/CONTRACT.md          foundation
 crates/kubernetes-core/                                    no rmcp dependency
   src/lib.rs            Core struct, accessors            foundation
   src/error.rs          CoreError, Code, kube error map   foundation
-  src/config.rs         env config                        foundation
+  src/config.rs         env config, KUBERNETES_CONTEXTS   foundation
+  src/kubeconfig.rs     kubeconfig discovery and merge    foundation
+  src/check.rs          CheckReport (--check, kx check)   foundation
   src/guard.rs          Tier, Sensitive, Guard, globs     foundation
   src/names.rs          K8sName, NsName                   foundation
   src/client.rs         per-context pool, Conn            foundation
@@ -54,7 +56,7 @@ Rules:
 
 ## 2. Tools (24)
 
-Tier decides registration (`server.rs`): read tier registers the read, analyze and watch routers; write adds
+The highest tier of any `KUBERNETES_CONTEXTS` entry decides registration (`server.rs`); each call is then checked against the tier of its own context. Read tier registers the read, analyze and watch routers; write adds
 `write_router`; danger adds `danger_router`. Registration never touches a cluster. A tool whose API
 is missing (for example `top` without metrics.k8s.io) stays registered and fails at call time with a clear error.
 
@@ -157,15 +159,16 @@ Template: `whoami`. Core side `crates/kubernetes-core/src/service/whoami.rs`, ad
 
 All on `Core` (cheap, behind `Arc`), in `kubernetes_core`:
 
-- `config()`, `tier()`, `guard() -> &Guard`, `redactor() -> &Redactor`, `timeout()`.
-- `pinned_context().await` : KUBERNETES_CONTEXT or kubeconfig current-context (reads the kubeconfig file only).
-- `conn(Option<&str>).await -> Arc<Conn>` : applies the context guard, creates the client lazily on first use.
+- `config()`, `max_tier()`, `guard() -> &Guard`, `redactor() -> &Redactor`, `timeout()`.
+- `pinned_context().await` : the default context, the first `KUBERNETES_CONTEXTS` entry that is not a glob, else the kubeconfig current-context when an entry matches it (reads the kubeconfig files only; CONFIG when a listed context is not in them or when no default can be chosen).
+- `conn(Option<&str>).await -> Arc<Conn>` : applies the context guard, creates the client lazily on first use. `conn_at(tier, ctx)` also
+  requires the context's own tier to cover `tier`; `target` uses it, so a write tool on a read context is POLICY_DENIED before discovery.
   `Conn { context, server, default_namespace }`, `conn.client()` (request client, read timeout), `conn.stream_client()` (no read timeout).
 - `resolve_kind(&conn, api_version, kind).await -> Resolved` : discovery based, cached per context, one refresh on a miss.
   `Resolved { api_resource, namespaced, subresources, operations }`, helpers `group()`, `kind()`, `api_version()`.
   A name served by several groups resolves to the core group; otherwise INVALID_ARGUMENT lists the candidates.
-  Short names and singular names other than Kind are not matched. Discovery uses the non-aggregated `Discovery::run`
-  (N+2 requests once per context). Swapping to `run_aggregated` is an optimisation, not a contract change.
+  Short names and singular names other than Kind are not matched. Discovery uses `Discovery::run_aggregated`
+  (2 requests once per context) and falls back to `Discovery::run` (N+2 requests) when the API server does not serve it.
 - `target(tier, &TargetReq) -> Target` : the shared prologue (section 6). `Target::api()` gives an `Api<DynamicObject>`
   in the right scope; `label()`, `context()`, `namespace_str()`, `name_str()`, and `target.conn` / `target.resolved`.
 - `audit(&AuditEntry)`, `cap(text, next) -> Capped { text, truncated, total_chars }`.
@@ -180,9 +183,9 @@ All on `Core` (cheap, behind `Arc`), in `kubernetes_core`:
 
 `Core::target` does 1 to 5 for you; call the pieces yourself for tools without an object target.
 
-1. Tier: `guard.check_tier(Tier::Read|Write|Danger)`.
+1. Tier: `guard.check_any_tier(tier)` fails fast when no entry allows it; the enforcement is `guard.check_tier(ctx, tier)` for the context actually used (step 3 does it).
 2. Sensitive (when the tool needs it): `guard.check_sensitive(Sensitive::Logs|Secrets)`.
-3. Context: `core.conn(ctx)` runs `check_context` (default: only the pinned context is allowed) and records the server URL.
+3. Context: `core.conn_at(tier, ctx)` runs `check_context` (an entry must match; with none configured only the default context passes), then `check_tier` for that context, and records the server URL.
 4. Names: `K8sName::parse`, `NsName::parse` (reject flags, spaces, slashes, `-x`, `api --server=https://evil`).
 5. Kind: `resolve_kind`. Then `guard.check_target(context, ns, group, kind, name, op_tier)`.
    Target string is `context/namespace/group/kind/name`: core group is the empty segment (`ctx/shop//Pod/api`),
@@ -200,7 +203,8 @@ returns the hidden count; results say how many were hidden (a `note`), never whi
 object they are about. A Namespace object `x` is checked as `c///Namespace/x` and as `c/x//Namespace/x`
 (`Guard::check_target`), so a namespace deny and the built-in kube-system deny cover it.
 
-Prod contexts (`KUBERNETES_PROD_CONTEXTS`): `guard.is_prod(ctx)`; matters for confirmation only (section 8).
+Context entries (`KUBERNETES_CONTEXTS`): `guard.rule_for(ctx)` is the first entry that matches; it alone gives the tier (`tier_of`) and the prod flag
+(`is_prod`). Prod matters for confirmation (section 8) and for `secret_get reveal`.
 
 ## 7. Clients, timeouts and streams
 
@@ -246,7 +250,7 @@ Write and danger flow (lane C):
    container and timeout of an exec, a compact sanitized JSON of the params otherwise, and the sanitized diff with its line count
    (a long diff shows its first and last lines and says how many are not shown).
    No dialog: `confirm=true` becomes `Confirmed::by_flag(plan, guard, plan_hash)`, which returns POLICY_DENIED when the context
-   matches `KUBERNETES_PROD_CONTEXTS`, and NEEDS_CONFIRMATION (carrying the current plan and its `plan_hash`) when `plan_hash`
+   has the prod flag, and NEEDS_CONFIRMATION (carrying the current plan and its `plan_hash`) when `plan_hash`
    is missing or is not `plan.hash()`; without the flag NEEDS_CONFIRMATION carries the plan.
 3. The core function takes `Confirmed<Plan>` (not `Plan`). It calls `core.verify_server(plan)`, re-reads the object and aborts with CONFLICT when
    uid or resourceVersion differ, executes with preconditions (uid and resourceVersion), then audits.
@@ -277,7 +281,7 @@ other `Diagnosis` field than the ones present now (`status`, `verdict`, `finding
 Core logic is tested with wiremock against `Core::for_test(cfg, "test", &server.uri())`: no kubeconfig, no cluster.
 Shared helpers in `crates/kubernetes-core/tests/common/mod.rs` (declare `mod common;` in your test file):
 
-- `core(&server, &[("KUBERNETES_TIER", "read"), ...]) -> Core` (default tier is danger in tests), `config(extra)`, `input::<T>(json!({..}))`.
+- `core(&server, &[("KUBERNETES_CONTEXTS", "test:read"), ...]) -> Core` (the default is `test:danger`; `Core::for_test_contexts` takes several `(context, url)` pairs, the first is the default), `config(extra)`, `input::<T>(json!({..}))`.
 - `mount_discovery(&server)` mounts `/api`, `/api/v1`, `/apis`, `/apis/apps/v1`, `/apis/metrics.k8s.io/v1beta1` with Pod, pods/log, Namespace, Secret, Event,
   Service, ConfigMap, Deployment, deployments/scale, ReplicaSet, StatefulSet, PodMetrics. Every generic tool test needs it. Mount more with `get_json(&server, "/apis/x/v1", body)`.
 - Look at `tests/foundation.rs`: `whoami_reports_identity_policy_and_warnings` (happy path, request matchers on body and the user agent header, `.expect(1)`),
@@ -307,12 +311,18 @@ The report lists tools implemented, tests added, and anything that needs a found
 
 - Names: `K8sName` is strict DNS-1123 subdomain, so objects whose names contain `:` (for example `system:node` ClusterRoles) are rejected with
   INVALID_ARGUMENT. Relax in `names.rs` only through the foundation owner.
-- Context globs (`KUBERNETES_ALLOWED_CONTEXTS`, `KUBERNETES_PROD_CONTEXTS`) are plain wildcards over the whole context name (`*` crosses `/`).
+- `KUBERNETES_CONTEXTS` is `context:tier[:prod]`, comma separated, parsed from the right (a context name may contain `:`). The context part is a plain wildcard over
+  the whole name (`*` crosses `/`, `?` one character) when it contains `*` or `?`. The first entry that matches decides, so duplicate or overlapping entries
+  resolve to the earliest. The first entry that is not a glob is the default context. Unset means the kubeconfig current-context, read, not prod. A malformed value is
+  a CONFIG error at start-up; an entry that names a context missing from the kubeconfig is a CONFIG error at first use and in `--check`.
+- Kubeconfig discovery (`kubeconfig.rs`): `KUBECONFIG` set and not empty is read as kubectl does; otherwise `~/.kube/config` plus `*.yaml` and `*.yml` files directly in
+  `~/.kube` (sorted, config first, no dotfiles, no subdirectories), skipping files that do not parse or whose kind is not Config. The same name defined in two files with
+  different content is a CONFIG error naming both files, never the content. `verify_server` and `context_list` use the same discovery.
   `KUBERNETES_ALLOWED` globs are segmented (section 6).
 - `KUBERNETES_MAX_OUTPUT` above 48000 is clamped to 48000, not rejected. `Core::cap` includes the truncation notice in the budget.
 - `Plan::hash()` is a 64 bit FNV-1a, an identifier for prompts and audit lines, not a security primitive.
 - Audit `ts` is unix milliseconds.
-- `kubernetes-mcp --check` validates the env, prints the pinned context and the tool names, and contacts no cluster.
+- `kubernetes-mcp --check` and `kx check` (`Core::check`) read the kubeconfig files and print them with the skipped ones, a table of context, tier, prod and whether the kubeconfig has it, the default context, the tools and the warnings; exit non-zero on errors; no cluster is contacted.
 
 ## Known design limit: the write tier can run code
 
@@ -324,8 +334,9 @@ tier is therefore not a read-only tier for untrusted input. Operators who use it
 
 ## Config checks
 
-A value that still contains `${` for `KUBERNETES_PROD_CONTEXTS`, `KUBERNETES_ALLOWED` or `KUBERNETES_ALLOWED_CONTEXTS` is a CONFIG
-error (a safety setting must not be dropped silently). `Config::warnings()` lists `KUBERNETES_ALLOWED` globs that never match (a
+A value that still contains `${` for `KUBERNETES_CONTEXTS` or `KUBERNETES_ALLOWED` is a CONFIG
+error (a safety setting must not be dropped silently). The four variables that `KUBERNETES_CONTEXTS` replaced (the default context, the context allow list,
+the prod list and the global tier) make start-up fail with a CONFIG error that names the replacement and shows an example value; there is no compatibility layer. `Config::warnings()` lists `KUBERNETES_ALLOWED` globs that never match (a
 lowercase kind segment, or the group `core`); the server prints them to stderr at start and `kx check` includes them.
 
 ## Deviations from the proposal
