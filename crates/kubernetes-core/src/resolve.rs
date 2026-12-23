@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use kube::discovery::{ApiCapabilities, ApiResource, Discovery, Scope};
+use kube::{
+    Client,
+    discovery::{ApiCapabilities, ApiResource, Discovery, Scope},
+};
 
 use crate::{Core, CoreError, client::Conn};
 
@@ -49,14 +52,25 @@ impl Conn {
             return Ok(d.clone());
         }
         let d = Arc::new(
-            Discovery::new(self.client())
-                .run()
+            discover(self.client())
                 .await
                 .map_err(|e| CoreError::from_kube(e, "API discovery"))?,
         );
         *self.discovery.write().await = Some(d.clone());
         Ok(d)
     }
+}
+
+/// Aggregated discovery takes 2 requests, the older form one per API group and version.
+/// An API server without it answers 406, or the older documents, which parse as an empty list.
+async fn discover(client: Client) -> Result<Discovery, kube::Error> {
+    match Discovery::new(client.clone()).run_aggregated().await {
+        Ok(d) if d.has_group("") => return Ok(d),
+        Ok(_) | Err(kube::Error::SerdeError(_) | kube::Error::Discovery(_)) => {}
+        Err(kube::Error::Api(s)) if s.code == 406 => {}
+        Err(e) => return Err(e),
+    }
+    Discovery::new(client).run().await
 }
 
 fn candidates(

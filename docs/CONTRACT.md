@@ -167,8 +167,8 @@ All on `Core` (cheap, behind `Arc`), in `kubernetes_core`:
 - `resolve_kind(&conn, api_version, kind).await -> Resolved` : discovery based, cached per context, one refresh on a miss.
   `Resolved { api_resource, namespaced, subresources, operations }`, helpers `group()`, `kind()`, `api_version()`.
   A name served by several groups resolves to the core group; otherwise INVALID_ARGUMENT lists the candidates.
-  Short names and singular names other than Kind are not matched. Discovery uses the non-aggregated `Discovery::run`
-  (N+2 requests once per context). Swapping to `run_aggregated` is an optimisation, not a contract change.
+  Short names and singular names other than Kind are not matched. Discovery uses `Discovery::run_aggregated`
+  (2 requests once per context) and falls back to `Discovery::run` (N+2 requests) when the API server does not serve it.
 - `target(tier, &TargetReq) -> Target` : the shared prologue (section 6). `Target::api()` gives an `Api<DynamicObject>`
   in the right scope; `label()`, `context()`, `namespace_str()`, `name_str()`, and `target.conn` / `target.resolved`.
 - `audit(&AuditEntry)`, `cap(text, next) -> Capped { text, truncated, total_chars }`.

@@ -14,6 +14,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The token scrubber masks `DB_PASSWORD=`, `GITHUB_TOKEN=`, `AWS_SECRET_ACCESS_KEY=`, `clientSecret:`, JSON `client_secret`, URL userinfo and PEM private keys; error details are scrubbed and raw kube error text no longer reaches the model.
 - `node_drain` reads all pods of the node and reports a PodDisruptionBudget list failure in the plan.
 - `verify_server` re-reads the kubeconfig; an unexpanded `${...}` in a safety setting is a CONFIG error; danger actions are audited as `started` before they run.
+- API discovery uses the aggregated form (2 requests instead of one per API group and version), so the first call on a cluster with many API groups is much faster; older API servers fall back to the previous form.
 - Documented: the write tier can run code (apply or patch of workloads), see the README safety section.
 
 ### Added
