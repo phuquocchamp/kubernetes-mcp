@@ -6,6 +6,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
 ### Security
 - Deny globs now apply to list and all-namespaces results (items are dropped and counted, never named), to the objects events are about, and to the lists behind `workload_diagnose`, `traffic_trace`, `env_diff` and the blast radius.
 - A Namespace object follows the policy of its own namespace.
@@ -36,4 +38,5 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Release workflow: binaries for macOS (arm64, x64), Linux (x64, arm64, musl via cargo-zigbuild) and Windows (x64) on each `v*` tag.
 - Scripts `mcp_smoke.py` (tool lists per `KUBERNETES_CONTEXTS` value) and `elicit_test.py` (delete confirmation against a stub API server).
 
-[Unreleased]: https://github.com/phuquocchamp/kubernetes-mcp/commits/main
+[Unreleased]: https://github.com/phuquocchamp/kubernetes-mcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/phuquocchamp/kubernetes-mcp/releases/tag/v0.1.0
